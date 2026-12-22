@@ -47,14 +47,14 @@ function destination(agent) {
   return path
 }
 
+function linkTarget(link) {
+  return resolve(dirname(link), readlinkSync(link))
+}
+
 function inspect(link, source) {
   const entry = lstatSync(link, { throwIfNoEntry: false })
   if (!entry) return 'missing'
-  if (entry.isSymbolicLink()) {
-    const target = resolve(dirname(link), readlinkSync(link))
-    if (relative(source, target) === '') return 'linked'
-  }
-  return 'occupied'
+  return entry.isSymbolicLink() && relative(source, linkTarget(link)) === '' ? 'linked' : 'occupied'
 }
 
 export function status(library) {
