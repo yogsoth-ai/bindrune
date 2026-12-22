@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
-import { catalog, change, detectTargets, status, targets } from '../src/library.js'
+import { catalog, change, detectTargets, disableAll, status, targets } from '../src/library.js'
 
 const usage = `Bindrune — project skill packages
 
@@ -10,8 +10,11 @@ const usage = `Bindrune — project skill packages
   bindrune status
   bindrune enable <package...> [--agents <agent...>]
   bindrune disable <package...> [--agents <agent...>]
+  bindrune disable --all [--agents <agent...>]
 
-Omit --agents to use existing agent directories in the current project.\nAgents: ${targets.join(', ')}. Use agents for the shared .agents directory.
+Use disable --all to remove all links to this library in the selected agents.
+Omit --agents to use existing agent directories in the current project.
+Agents: ${targets.join(', ')}. Use agents for the shared .agents directory.
 Run inside the target project. BINDRUNE_SKILLS overrides the skill library.`
 
 function main([command, ...args]) {
@@ -36,17 +39,25 @@ function main([command, ...args]) {
 
   if (!['enable', 'disable'].includes(command)) throw Error(`Unknown command: ${command}`)
   const split = args.indexOf('--agents')
-  if (!args.length || split === 0 || split === args.length - 1) {
-    throw Error(`Usage: bindrune ${command} <package...> [--agents <agent...>]`)
+  const selection = split === -1 ? args : args.slice(0, split)
+  const all = selection.includes('--all')
+  if (all && (command !== 'disable' || selection.length !== 1)) {
+    throw Error('Usage: bindrune disable --all [--agents <agent...>]')
   }
-  const packages = [...new Set(split === -1 ? args : args.slice(0, split))]
+  if (!selection.length || split === args.length - 1) {
+    const what = command === 'disable' ? '(<package...> | --all)' : '<package...>'
+    throw Error(`Usage: bindrune ${command} ${what} [--agents <agent...>]`)
+  }
+  const packages = [...new Set(selection)]
   const agents = split === -1 ? detectTargets() : [...new Set(args.slice(split + 1))]
   if (!agents.length) {
+    if (all) return console.log('No agent directories found. Nothing to disable.')
     throw Error('No agent directories found here. Specify --agents to create one.')
   }
   for (const agent of agents) {
     if (!targets.includes(agent)) throw Error(`Unknown agent: ${agent}`)
   }
+  if (all) return disableAll(root, agents)
   const library = catalog(root)
   for (const name of packages) {
     if (!library.has(name)) throw Error(`Unknown package: ${name} (library: ${root})`)

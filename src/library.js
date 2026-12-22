@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync,
   statSync, symlinkSync, unlinkSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 
 export const targets = [
   'claude', 'codex', 'gemini', 'agents', 'opencode', 'pi', 'dsh', 'github',
@@ -70,6 +70,27 @@ export function status(library) {
     }
   }
   console.log(rows.length ? ['AGENT  PACKAGE  LINKED', ...rows].join('\n') : 'No packages enabled.')
+}
+
+// Read project links directly so removed packages can still be disabled.
+export function disableAll(root, agents) {
+  const base = statSync(root, { throwIfNoEntry: false }) ? realpathSync(root) : resolve(root)
+  for (const path of agents.map(destination)) {
+    let removed = 0
+    if (lstatSync(path, { throwIfNoEntry: false })) {
+      for (const name of readdirSync(path)) {
+        const link = join(path, name)
+        if (!lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) continue
+        const source = linkTarget(link)
+        // Only <library>/<package>/<skill> linked under its own name.
+        if (relative(base, dirname(dirname(source))) !== '' ||
+            basename(source) !== name) continue
+        unlinkSync(link)
+        removed++
+      }
+    }
+    console.log(`${relative(process.cwd(), path)}: ${removed} link(s) removed`)
+  }
 }
 
 export function change(command, agents, skills) {

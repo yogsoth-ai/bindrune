@@ -142,3 +142,27 @@ test('no matches give an actionable error and linked agent roots are skipped', t
   assert.match(run('status'), /windsurf\s+solo\s+1\/1/)
   assert.ok(!existsSync(join(library, 'skills')))
 })
+
+test('disable --all clears partial packages across detected agents and is repeatable', t => {
+  const { run, project, library } = setup(t)
+  run('enable tools solo --agents claude codex agents')
+  unlinkSync(join(project, '.claude/skills/build'))
+  run('disable --all')
+  for (const agent of ['claude', 'codex', 'agents']) {
+    for (const skill of ['plan', 'build', 'solo']) {
+      assert.ok(!existsSync(join(project, '.' + agent, 'skills', skill)))
+    }
+  }
+  assert.equal(readFileSync(join(library, 'tools/plan/SKILL.md'), 'utf8'), 'tools/plan')
+  run('disable --all')
+  assert.match(run('status'), /No packages/)
+})
+
+test('disable --all limits removal to the requested agents', t => {
+  const { run, project } = setup(t)
+  run('enable tools solo --agents claude codex pi')
+  run('disable --all --agents claude pi gemini')
+  assert.doesNotMatch(run('status'), /claude|\bpi\b/)
+  assert.match(run('status'), /codex\s+tools\s+2\/2/)
+  assert.ok(!existsSync(join(project, '.gemini')))
+})
