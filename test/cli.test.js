@@ -1,0 +1,97 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
+  rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const cli = fileURLToPath(new URL('../bin/bindrune.js', import.meta.url))
+const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+
+function setup(t) {
+  const root = mkdtempSync(join(tmpdir(), 'bindrune-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const library = join(root, 'skill library')
+  const project = join(root, 'project')
+  mkdirSync(project)
+  for (const entry of ['tools/plan', 'tools/build', 'solo/solo']) {
+    const skill = join(library, entry)
+    mkdirSync(skill, { recursive: true })
+    writeFileSync(join(skill, 'SKILL.md'), entry)
+  }
+  function run(args, expected = 0) {
+    const result = spawnSync(process.execPath, [cli, ...args.split(' ')], {
+      cwd: project, encoding: 'utf8',
+      env: { ...process.env, BINDRUNE_SKILLS: library },
+    })
+    assert.equal(result.status, expected, result.stderr + result.stdout)
+    return result.stdout + result.stderr
+  }
+  return { library, project, run }
+}
+
+test('list finds complete packages and status starts empty', t => {
+  const { run, project } = setup(t)
+  assert.match(run('list'), /solo\s+1[\s\S]+tools\s+2/)
+  assert.match(run('status'), /No packages/)
+  assert.ok(!existsSync(join(project, '.claude')))
+})
+
+test('multiple packages and agents, selective disable and repeat runs', t => {
+  const { run, project, library } = setup(t)
+  const args = 'enable tools solo --agents claude codex'
+  run(args)
+  run(args)
+  const link = join(project, '.claude/skills/plan')
+  assert.equal(realpathSync(link), realpathSync(join(library, 'tools/plan')))
+  assert.match(run('status'), /claude\s+tools\s+2\/2/)
+  run('disable tools --agents claude')
+  run('disable tools --agents claude')
+  assert.ok(!existsSync(link))
+  assert.ok(existsSync(join(project, '.claude/skills/solo/SKILL.md')))
+  assert.ok(existsSync(join(project, '.codex/skills/build/SKILL.md')))
+  assert.equal(readFileSync(join(library, 'tools/plan/SKILL.md'), 'utf8'), 'tools/plan')
+  assert.doesNotMatch(run('status'), /claude\s+tools/)
+})
+
+test('keeps unrelated directories and links, reports partial installs', t => {
+  const { run, project, library } = setup(t)
+  const base = join(project, '.gemini/skills')
+  mkdirSync(join(base, 'plan'), { recursive: true })
+  symlinkSync(join(library, 'tools/plan'), join(base, 'solo'), linkType)
+  assert.match(run('enable tools solo --agents gemini'), /skip/i)
+  assert.match(run('status'), /gemini\s+tools\s+1\/2/)
+  run('disable tools solo --agents gemini')
+  assert.ok(existsSync(join(base, 'plan')))
+  assert.ok(existsSync(join(base, 'solo')))
+})
+
+test('status follows manual changes, and enable repairs missing links', t => {
+  const { run, project } = setup(t)
+  run('enable tools --agents gemini')
+  const link = join(project, '.gemini/skills/build')
+  unlinkSync(link)
+  assert.match(run('status'), /gemini\s+tools\s+1\/2/)
+  run('enable tools --agents gemini')
+  assert.ok(existsSync(join(link, 'SKILL.md')))
+})
+
+test('invalid input cannot partially apply a batch', t => {
+  const { run, project } = setup(t)
+  for (const args of ['enable tools bad --agents claude', 'enable tools --agents claude bogus',
+    'enable tools', 'disable --agents claude', 'enable ../tools --agents codex',
+    'enable tools --agents constructor', 'enable tools --agents', 'sync']) {
+    run(args, 1)
+  }
+  assert.ok(!existsSync(join(project, '.claude')))
+})
+
+test('refuses a linked parent before writing to any agent', t => {
+  const { run, project, library } = setup(t)
+  symlinkSync(library, join(project, '.codex'), linkType)
+  run('enable solo --agents claude codex', 1)
+  assert.ok(!existsSync(join(library, 'skills')))
+  assert.ok(!existsSync(join(project, '.claude/skills/solo')))
+})

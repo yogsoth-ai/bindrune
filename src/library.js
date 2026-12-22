@@ -1,0 +1,89 @@
+import { lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync,
+  statSync, symlinkSync, unlinkSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+
+export const targets = ['claude', 'codex', 'gemini', 'agents']
+
+function folders(path) {
+  return readdirSync(path, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map(entry => entry.name)
+    .sort()
+}
+
+export function catalog(root) {
+  const library = new Map()
+  if (!statSync(root, { throwIfNoEntry: false })) {
+    if (process.env.BINDRUNE_SKILLS) throw Error(`Missing library: ${root}`)
+    return library
+  }
+  const base = realpathSync(root)
+  for (const name of folders(base)) {
+    const folder = join(base, name)
+    const skills = folders(folder)
+      .map(skill => ({ skill, source: join(folder, skill) }))
+      .filter(({ source }) => statSync(join(source, 'SKILL.md'), { throwIfNoEntry: false })?.isFile())
+    if (skills.length) library.set(name, skills)
+  }
+  return library
+}
+
+// Validate both parents before modifying any agent in a batch.
+function destination(agent) {
+  const parent = resolve('.' + agent)
+  const path = join(parent, 'skills')
+  for (const dir of [parent, path]) {
+    const entry = lstatSync(dir, { throwIfNoEntry: false })
+    if (entry && !entry.isDirectory()) throw Error(`Expected a real directory: ${dir}`)
+  }
+  return path
+}
+
+function inspect(link, source) {
+  const entry = lstatSync(link, { throwIfNoEntry: false })
+  if (!entry) return 'missing'
+  if (entry.isSymbolicLink()) {
+    const target = resolve(dirname(link), readlinkSync(link))
+    if (relative(source, target) === '') return 'linked'
+  }
+  return 'occupied'
+}
+
+export function status(library) {
+  const rows = []
+  for (const agent of targets) {
+    const path = destination(agent)
+    if (!lstatSync(path, { throwIfNoEntry: false })) continue
+    const entries = new Set(readdirSync(path))
+    for (const [name, skills] of library) {
+      const count = skills.filter(({ skill, source }) =>
+        entries.has(skill) && inspect(join(path, skill), source) === 'linked').length
+      if (count) rows.push(`${agent}  ${name}  ${count}/${skills.length}`)
+    }
+  }
+  console.log(rows.length ? ['AGENT  PACKAGE  LINKED', ...rows].join('\n') : 'No packages enabled.')
+}
+
+export function change(command, agents, skills) {
+  const enable = command === 'enable'
+  for (const path of agents.map(destination)) {
+    if (enable) mkdirSync(path, { recursive: true })
+    let changed = 0
+    for (const { skill, source } of skills) {
+      const link = join(path, skill)
+      const state = inspect(link, source)
+      if (state === 'occupied') {
+        console.warn(`Skipping existing entry: ${link}`)
+        continue
+      }
+      if (enable && state === 'missing') {
+        symlinkSync(source, link, process.platform === 'win32' ? 'junction' : 'dir')
+        changed++
+      } else if (!enable && state === 'linked') {
+        unlinkSync(link)
+        changed++
+      }
+    }
+    console.log(`${relative(process.cwd(), path)}: ${changed} link(s) ${enable ? 'created' : 'removed'}`)
+  }
+}
