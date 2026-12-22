@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
   rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -165,4 +165,56 @@ test('disable --all limits removal to the requested agents', t => {
   assert.doesNotMatch(run('status'), /claude|\bpi\b/)
   assert.match(run('status'), /codex\s+tools\s+2\/2/)
   assert.ok(!existsSync(join(project, '.gemini')))
+})
+
+test('disable --all preserves local content, foreign links and other projects', t => {
+  const { run, project, library } = setup(t)
+  const dir = join(project, '.pi/skills')
+  const sibling = join(project, 'nested/.pi/skills')
+  mkdirSync(join(dir, 'plan'), { recursive: true })
+  mkdirSync(sibling, { recursive: true })
+  writeFileSync(join(dir, 'plan/SKILL.md'), 'handwritten')
+  writeFileSync(join(dir, 'notes'), 'keep')
+  symlinkSync(join(library, 'tools/plan'), join(dir, 'alias'), linkType)
+  symlinkSync(join(dir, 'plan'), join(dir, 'build'), linkType)
+  symlinkSync(join(library, 'solo/solo'), join(sibling, 'solo'), linkType)
+  run('enable solo')
+  run('disable --all')
+  assert.ok(!existsSync(join(dir, 'solo')))
+  assert.equal(readFileSync(join(dir, 'notes'), 'utf8'), 'keep')
+  assert.equal(readFileSync(join(dir, 'plan/SKILL.md'), 'utf8'), 'handwritten')
+  for (const path of [join(dir, 'alias'), join(dir, 'build'), join(sibling, 'solo')]) {
+    assert.ok(lstatSync(path).isSymbolicLink())
+  }
+})
+
+test('disable --all removes dangling package links even after the source disappears', t => {
+  const { run, project, library } = setup(t)
+  run('enable solo --agents pi')
+  const link = join(project, '.pi/skills/solo')
+  rmSync(join(library, 'solo'), { recursive: true })
+  assert.ok(lstatSync(link).isSymbolicLink())
+  run('disable --all')
+  assert.equal(lstatSync(link, { throwIfNoEntry: false }), undefined)
+})
+
+test('invalid --all combinations fail before unlinking anything', t => {
+  const { run } = setup(t)
+  run('disable --all')
+  run('enable tools --agents pi')
+  for (const args of ['enable --all', 'disable tools --all', 'disable --all solo',
+    'disable --all --all', 'disable --all --agents', 'disable --all --agents pi bogus',
+    'disable --all --agents pi --all']) {
+    run(args, 1)
+  }
+  assert.match(run('status'), /pi\s+tools\s+2\/2/)
+})
+
+test('disable --all checks every skills parent before removing links', t => {
+  const { run, project, library } = setup(t)
+  run('enable tools --agents claude')
+  mkdirSync(join(project, '.pi'))
+  symlinkSync(library, join(project, '.pi/skills'), linkType)
+  run('disable --all', 1)
+  assert.ok(existsSync(join(project, '.claude/skills/plan/SKILL.md')))
 })
