@@ -46,7 +46,23 @@ bindrune disable xqc --agents claude
 | `list` | Show available packages and their skill counts. |
 | `enable` | Create missing directories and link every skill in each named package. |
 | `disable` | Remove only links at the expected names pointing to the selected library skills. |
+| `disable --all` | Remove all matching skill links for the current project or selected agents. |
 | `status` | Count matching links for each active package and target. A count like `1/2` indicates a partial installation. |
+
+### Disable all packages
+
+Run these commands from the project root. Use the first to clear all detected targets, or the second to clear only two.
+
+```sh
+bindrune disable --all
+bindrune disable --all --agents codex gemini
+```
+
+`--all` replaces the package list. Bindrune removes a link only when its name matches the skill directory under `<library>/<package>/<skill>`. This includes stale links to deleted packages and manually created links that match the same layout. Regular files, local directories, links to other libraries, and source skills stay in place. Running the command again is safe.
+
+Use the same library path you used to enable the packages. Removing a link from `.agents/skills/` affects every client that reads that shared directory.
+
+### Select agents
 
 Both `enable` and `disable` accept multiple packages. Without `--agents`, Bindrune checks only the current directory for the real directories in the table below. For example, if the project contains `.pi/` and `.gemini/`, `bindrune enable xqc` creates `.pi/skills/xqc` and `.gemini/skills/xqc`. Empty directories count. Files, linked agent directories and nested projects are skipped.
 
@@ -76,7 +92,7 @@ Bindrune uses directory junctions on Windows and symbolic links on macOS and Lin
 
 Existing files, directories and links to other locations are skipped with a warning. To switch packages with the same skill name, disable the first before enabling the second. Leave the agent directory and its `skills` parent as real directories.
 
-The CLI reads the current library and links on every run. Disable packages before moving or removing their sources. Keep machine-specific links out of your project's Git history, for example with local rules in `.git/info/exclude`.
+The CLI reads the current library and links on every run. Disable packages before moving the library. Keep machine-specific links out of your project's Git history, for example with local rules in `.git/info/exclude`.
 
 ## Development
 
