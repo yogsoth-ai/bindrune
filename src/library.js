@@ -2,7 +2,15 @@ import { lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync,
   statSync, symlinkSync, unlinkSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
-export const targets = ['claude', 'codex', 'gemini', 'agents']
+export const targets = [
+  'claude', 'codex', 'gemini', 'agents', 'opencode', 'pi', 'dsh', 'github',
+  'cursor', 'windsurf', 'kiro', 'trae', 'codebuddy', 'continue', 'lingma',
+]
+
+export function detectTargets() {
+  return targets.filter(agent =>
+    lstatSync(resolve('.' + agent), { throwIfNoEntry: false })?.isDirectory())
+}
 
 function folders(path) {
   return readdirSync(path, { withFileTypes: true })
@@ -51,7 +59,7 @@ function inspect(link, source) {
 
 export function status(library) {
   const rows = []
-  for (const agent of targets) {
+  for (const agent of detectTargets()) {
     const path = destination(agent)
     if (!lstatSync(path, { throwIfNoEntry: false })) continue
     const entries = new Set(readdirSync(path))

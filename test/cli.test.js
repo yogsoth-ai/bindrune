@@ -95,3 +95,50 @@ test('refuses a linked parent before writing to any agent', t => {
   assert.ok(!existsSync(join(library, 'skills')))
   assert.ok(!existsSync(join(project, '.claude/skills/solo')))
 })
+
+test('automatic mode uses existing project directories, including empty ones', t => {
+  const { run, project } = setup(t)
+  for (const dir of ['.pi', '.opencode', '.dsh', '.agents', '.github', '.unrelated', 'sub/.claude']) {
+    mkdirSync(join(project, dir), { recursive: true })
+  }
+  writeFileSync(join(project, '.cursor'), 'not a directory')
+  run('enable tools solo')
+  for (const dir of ['.pi', '.opencode', '.dsh', '.agents', '.github']) {
+    assert.ok(existsSync(join(project, dir, 'skills/plan/SKILL.md')))
+    assert.ok(existsSync(join(project, dir, 'skills/solo/SKILL.md')))
+  }
+  assert.match(run('status'), /opencode\s+tools\s+2\/2/)
+  assert.ok(!existsSync(join(project, '.unrelated/skills')))
+  assert.ok(!existsSync(join(project, 'sub/.claude/skills')))
+  assert.ok(!existsSync(join(project, '.gemini')))
+  run('disable tools')
+  assert.doesNotMatch(run('status'), /tools/)
+  assert.ok(existsSync(join(project, '.pi/skills/solo/SKILL.md')))
+})
+
+test('explicit targets override detection and still allow new agent directories', t => {
+  const { run, project } = setup(t)
+  mkdirSync(join(project, '.codex'))
+  mkdirSync(join(project, '.gemini'))
+  run('enable solo --agents claude')
+  assert.ok(!existsSync(join(project, '.codex/skills')))
+  assert.ok(!existsSync(join(project, '.gemini/skills')))
+  run('enable solo')
+  run('disable solo --agents claude')
+  assert.ok(existsSync(join(project, '.codex/skills/solo/SKILL.md')))
+  assert.ok(existsSync(join(project, '.gemini/skills/solo/SKILL.md')))
+  assert.ok(!existsSync(join(project, '.claude/skills/solo')))
+  run('enable tools --agents', 1)
+  assert.doesNotMatch(run('status'), /tools/)
+})
+
+test('no matches give an actionable error and linked agent roots are skipped', t => {
+  const { run, project, library } = setup(t)
+  symlinkSync(library, join(project, '.claude'), linkType)
+  assert.match(run('enable solo', 1), /--agents/)
+  assert.ok(!existsSync(join(library, 'skills')))
+  mkdirSync(join(project, '.windsurf'))
+  run('enable solo')
+  assert.match(run('status'), /windsurf\s+solo\s+1\/1/)
+  assert.ok(!existsSync(join(library, 'skills')))
+})

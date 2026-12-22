@@ -1,6 +1,6 @@
 # Bindrune
 
-Enable a collection of skills for one project and any combination of Claude Code, Codex, and Gemini CLI. Each skill stays in your local library. Bindrune links its entire directory into the project so edits and supporting files stay available.
+Enable skill packages for the AI agents configured in a project. Each skill stays in your local library. Bindrune links its entire directory into the project so edits and supporting files stay available.
 
 ## Install
 
@@ -35,7 +35,8 @@ Open a terminal in the project root. The current working directory determines wh
 
 ```sh
 bindrune list
-bindrune enable superpowers xqc --agents claude codex
+bindrune enable superpowers xqc
+bindrune enable xqc --agents claude codex
 bindrune status
 bindrune disable xqc --agents claude
 ```
@@ -47,7 +48,9 @@ bindrune disable xqc --agents claude
 | `disable` | Remove only links at the expected names pointing to the selected library skills. |
 | `status` | Count matching links for each active package and target. A count like `1/2` indicates a partial installation. |
 
-Both operations accept multiple packages followed by `--agents` and one or more targets.
+Both `enable` and `disable` accept multiple packages. Without `--agents`, Bindrune checks only the current directory for the real directories in the table below. For example, if the project contains `.pi/` and `.gemini/`, `bindrune enable xqc` creates `.pi/skills/xqc` and `.gemini/skills/xqc`. Empty directories count. Files, linked agent directories and nested projects are skipped.
+
+Use `--agents` to select targets explicitly. This overrides detection and allows `enable` to create new agent directories. If detection finds no targets, the command exits with an error and suggests `--agents`. The presence of a directory alone counts, so a project with `.github/` for CI also matches the GitHub Copilot target.
 
 | Target | Project directory |
 | --- | --- |
@@ -55,6 +58,17 @@ Both operations accept multiple packages followed by `--agents` and one or more 
 | `codex` | `.codex/skills/` |
 | `gemini` | `.gemini/skills/` |
 | `agents` | `.agents/skills/` |
+| `opencode` | `.opencode/skills/` |
+| `pi` | `.pi/skills/` |
+| `dsh` | `.dsh/skills/` |
+| `github` (GitHub Copilot) | `.github/skills/` |
+| `cursor` | `.cursor/skills/` |
+| `windsurf` | `.windsurf/skills/` |
+| `kiro` | `.kiro/skills/` |
+| `trae` | `.trae/skills/` |
+| `codebuddy` | `.codebuddy/skills/` |
+| `continue` | `.continue/skills/` |
+| `lingma` | `.lingma/skills/` |
 
 Choose `--agents agents` for clients that discover project skills through the shared `.agents/skills` path, including Codex. Other clients can pick up those skills too. The `codex` target writes only to `.codex/skills`. Status reports filesystem links. Client discovery and global skills are separate.
 

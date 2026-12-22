@@ -2,16 +2,16 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
-import { catalog, change, status, targets } from '../src/library.js'
+import { catalog, change, detectTargets, status, targets } from '../src/library.js'
 
 const usage = `Bindrune — project skill packages
 
   bindrune list
   bindrune status
-  bindrune enable <package...> --agents <agent...>
-  bindrune disable <package...> --agents <agent...>
+  bindrune enable <package...> [--agents <agent...>]
+  bindrune disable <package...> [--agents <agent...>]
 
-Agents: ${targets.join(', ')}. Use agents for the shared .agents directory.
+Omit --agents to use existing agent directories in the current project.\nAgents: ${targets.join(', ')}. Use agents for the shared .agents directory.
 Run inside the target project. BINDRUNE_SKILLS overrides the skill library.`
 
 function main([command, ...args]) {
@@ -36,11 +36,14 @@ function main([command, ...args]) {
 
   if (!['enable', 'disable'].includes(command)) throw Error(`Unknown command: ${command}`)
   const split = args.indexOf('--agents')
-  if (split < 1 || split === args.length - 1) {
-    throw Error(`Usage: bindrune ${command} <package...> --agents <agent...>`)
+  if (!args.length || split === 0 || split === args.length - 1) {
+    throw Error(`Usage: bindrune ${command} <package...> [--agents <agent...>]`)
   }
-  const packages = [...new Set(args.slice(0, split))]
-  const agents = [...new Set(args.slice(split + 1))]
+  const packages = [...new Set(split === -1 ? args : args.slice(0, split))]
+  const agents = split === -1 ? detectTargets() : [...new Set(args.slice(split + 1))]
+  if (!agents.length) {
+    throw Error('No agent directories found here. Specify --agents to create one.')
+  }
   for (const agent of agents) {
     if (!targets.includes(agent)) throw Error(`Unknown agent: ${agent}`)
   }
