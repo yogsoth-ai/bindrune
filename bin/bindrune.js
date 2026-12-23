@@ -2,16 +2,19 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
-import { catalog, change, detectTargets, disableAll, status, targets } from '../src/library.js'
+import { catalog, change, detectTargets, disableAll, status, sync, targets } from '../src/library.js'
 
 const usage = `Bindrune — project skill packages
 
   bindrune list
   bindrune status
+  bindrune sync [--adopt-copies] [--agents <agent...>]
   bindrune enable <package...> [--agents <agent...>]
   bindrune disable <package...> [--agents <agent...>]
   bindrune disable --all [--agents <agent...>]
 
+Sync checks existing skills only. --adopt-copies backs up matching local skills
+and replaces them with links to the library.
 Use disable --all to remove all links to this library in the selected agents.
 Omit --agents to use existing agent directories in the current project.
 Agents: ${targets.join(', ')}. Use agents for the shared .agents directory.
@@ -37,9 +40,21 @@ function main([command, ...args]) {
     return
   }
 
-  if (!['enable', 'disable'].includes(command)) throw Error(`Unknown command: ${command}`)
+  if (!['enable', 'disable', 'sync'].includes(command)) throw Error(`Unknown command: ${command}`)
   const split = args.indexOf('--agents')
+  const agents = split === -1 ? detectTargets() : [...new Set(args.slice(split + 1))]
+  for (const agent of agents) {
+    if (!targets.includes(agent)) throw Error(`Unknown agent: ${agent}`)
+  }
   const selection = split === -1 ? args : args.slice(0, split)
+  if (command === 'sync') {
+    const adopt = selection.length === 1 && selection[0] === '--adopt-copies'
+    if ((selection.length && !adopt) || (split !== -1 && !agents.length)) {
+      throw Error('Usage: bindrune sync [--adopt-copies] [--agents <agent...>]')
+    }
+    if (!agents.length) return console.log('No agent directories found. Nothing to sync.')
+    return sync(root, agents, adopt)
+  }
   const all = selection.includes('--all')
   if (all && (command !== 'disable' || selection.length !== 1)) {
     throw Error('Usage: bindrune disable --all [--agents <agent...>]')
@@ -49,13 +64,9 @@ function main([command, ...args]) {
     throw Error(`Usage: bindrune ${command} ${what} [--agents <agent...>]`)
   }
   const packages = [...new Set(selection)]
-  const agents = split === -1 ? detectTargets() : [...new Set(args.slice(split + 1))]
   if (!agents.length) {
     if (all) return console.log('No agent directories found. Nothing to disable.')
     throw Error('No agent directories found here. Specify --agents to create one.')
-  }
-  for (const agent of agents) {
-    if (!targets.includes(agent)) throw Error(`Unknown agent: ${agent}`)
   }
   if (all) return disableAll(root, agents)
   const library = catalog(root)

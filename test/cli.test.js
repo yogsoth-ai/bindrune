@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync,
   rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -82,7 +82,7 @@ test('invalid input cannot partially apply a batch', t => {
   const { run, project } = setup(t)
   for (const args of ['enable tools bad --agents claude', 'enable tools --agents claude bogus',
     'enable tools', 'disable --agents claude', 'enable ../tools --agents codex',
-    'enable tools --agents constructor', 'enable tools --agents', 'sync']) {
+    'enable tools --agents constructor', 'enable tools --agents', 'sync tools', 'sync --agents', 'sync --agents unknown']) {
     run(args, 1)
   }
   assert.ok(!existsSync(join(project, '.claude')))
@@ -217,4 +217,89 @@ test('disable --all checks every skills parent before removing links', t => {
   symlinkSync(library, join(project, '.pi/skills'), linkType)
   run('disable --all', 1)
   assert.ok(existsSync(join(project, '.claude/skills/plan/SKILL.md')))
+})
+
+test('sync uses the live library for existing skills only, including supporting files', t => {
+  const { run, project, library } = setup(t)
+  mkdirSync(join(project, '.claude/skills'), { recursive: true })
+  run('enable tools solo --agents gemini codex')
+  const untouched = join(project, '.codex/skills/solo')
+  const before = lstatSync(untouched).ino
+  writeFileSync(join(library, 'tools/plan/SKILL.md'), 'new plan')
+  writeFileSync(join(library, 'tools/build/guide.md'), 'new guide')
+  mkdirSync(join(library, 'tools/extra'))
+  writeFileSync(join(library, 'tools/extra/SKILL.md'), 'extra')
+  const output = run('sync')
+  for (const agent of ['gemini', 'codex']) {
+    const base = join(project, '.' + agent, 'skills')
+    assert.match(output, new RegExp(agent + '.*3 current'))
+    assert.equal(readFileSync(join(base, 'plan/SKILL.md'), 'utf8'), 'new plan')
+    assert.equal(readFileSync(join(base, 'build/guide.md'), 'utf8'), 'new guide')
+    assert.ok(!existsSync(join(base, 'extra')))
+  }
+  assert.equal(lstatSync(untouched).ino, before)
+  assert.ok(!existsSync(join(project, '.claude/skills/plan')))
+})
+
+test('sync repairs a uniquely relocated library skill only in selected agents', t => {
+  const { run, project, library } = setup(t)
+  run('enable tools --agents pi gemini')
+  renameSync(join(library, 'tools'), join(library, 'renamed'))
+  unlinkSync(join(project, '.pi/skills/build'))
+  assert.match(run('sync --agents pi'), /1 repaired/)
+  assert.equal(realpathSync(join(project, '.pi/skills/plan')), realpathSync(join(library, 'renamed/plan')))
+  assert.ok(!existsSync(join(project, '.pi/skills/build')))
+  assert.ok(!existsSync(join(project, '.gemini/skills/plan')))
+  assert.match(run('sync'), /gemini.*2 repaired/)
+  assert.match(run('sync'), /gemini.*2 current, 0 repaired/)
+})
+
+test('sync skips ambiguous and missing sources, manual files and external links', t => {
+  const { run, project, library } = setup(t)
+  run('enable tools --agents codex')
+  const base = join(project, '.codex/skills')
+  renameSync(join(library, 'tools'), join(library, 'second'))
+  mkdirSync(join(library, 'solo/plan'))
+  writeFileSync(join(library, 'solo/plan/SKILL.md'), 'other')
+  unlinkSync(join(library, 'second/build/SKILL.md'))
+  const foreign = join(project, 'foreign')
+  mkdirSync(foreign)
+  symlinkSync(foreign, join(base, 'solo'), linkType)
+  writeFileSync(join(base, 'file'), 'private')
+  const output = run('sync')
+  assert.match(output, /ambiguous/i)
+  assert.match(output, /missing/i)
+  assert.equal(realpathSync(join(base, 'solo')), realpathSync(foreign))
+  assert.ok(!existsSync(join(base, 'plan')))
+  assert.ok(lstatSync(join(base, 'build')).isSymbolicLink())
+  assert.equal(readFileSync(join(base, 'file'), 'utf8'), 'private')
+})
+
+test('sync requires opt-in to replace a standalone copy and preserves the original', t => {
+  const { run, project, library } = setup(t)
+  const dir = join(project, '.gemini/skills/solo')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'SKILL.md'), 'old')
+  writeFileSync(join(dir, 'notes.md'), 'local edits')
+  assert.match(run('sync'), /--adopt-copies/)
+  assert.equal(readFileSync(join(dir, 'SKILL.md'), 'utf8'), 'old')
+  const output = run('sync --adopt-copies --agents gemini')
+  const backup = output.match(/Backup: (.+)/)[1].trim()
+  assert.equal(readFileSync(join(backup, 'SKILL.md'), 'utf8'), 'old')
+  assert.equal(readFileSync(join(backup, 'notes.md'), 'utf8'), 'local edits')
+  assert.equal(realpathSync(dir), realpathSync(join(library, 'solo/solo')))
+  assert.doesNotMatch(run('sync --adopt-copies'), /Backup:/)
+})
+
+test('sync is safe with no agents and preflights every skills parent', t => {
+  const { run, project, library } = setup(t)
+  assert.match(run('sync'), /Nothing to sync/)
+  run('sync --agents gemini')
+  assert.ok(!existsSync(join(project, '.gemini')))
+  run('enable solo --agents claude')
+  renameSync(join(library, 'solo'), join(library, 'other'))
+  mkdirSync(join(project, '.pi'))
+  symlinkSync(library, join(project, '.pi/skills'), linkType)
+  run('sync', 1)
+  assert.ok(!existsSync(join(project, '.claude/skills/solo')))
 })

@@ -38,6 +38,7 @@ bindrune list
 bindrune enable superpowers xqc
 bindrune enable xqc --agents claude codex
 bindrune status
+bindrune sync
 bindrune disable xqc --agents claude
 ```
 
@@ -47,7 +48,21 @@ bindrune disable xqc --agents claude
 | `enable` | Create missing directories and link every skill in each named package. |
 | `disable` | Remove only links at the expected names pointing to the selected library skills. |
 | `disable --all` | Remove all matching skill links for the current project or selected agents. |
+| `sync` | Check already enabled skills against the local library and repair links to relocated skills. |
 | `status` | Count matching links for each active package and target. A count like `1/2` indicates a partial installation. |
+
+### Sync existing skills
+
+```sh
+bindrune sync
+bindrune sync --agents gemini codex
+```
+
+Run this from the project root after updating your local library. A working link already exposes changes to `SKILL.md` and supporting files, so it counts as current. If a link points to a missing skill in this library, Bindrune can repair it when exactly one package now contains that directory name. Missing or ambiguous matches are reported and left in place.
+
+For example, if Gemini and Codex have `plan` and `build` enabled, both see edits to those skills. A newly added `review` skill stays disabled, and a Claude project without those links stays unchanged. Sync reads the local library only. Restart or reload your agent if it caches skills.
+
+Links outside the library and ordinary project directories stay untouched by default. To migrate older copies, run `bindrune sync --adopt-copies --agents gemini`. This option matches **by directory name**. A directory with a regular `SKILL.md` and one matching library skill moves to a printed backup path beside the agent's `skills/` directory. A new link takes its place. This can include custom skills with matching names. Keep backups out of Git.
 
 ### Disable all packages
 

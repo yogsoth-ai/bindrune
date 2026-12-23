@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync,
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, renameSync,
   statSync, symlinkSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
@@ -51,6 +51,14 @@ function linkTarget(link) {
   return resolve(dirname(link), readlinkSync(link))
 }
 
+function libraryTarget(base, source, name) {
+  return relative(base, dirname(dirname(source))) === '' && basename(source) === name
+}
+
+function createLink(source, link) {
+  symlinkSync(source, link, process.platform === 'win32' ? 'junction' : 'dir')
+}
+
 function inspect(link, source) {
   const entry = lstatSync(link, { throwIfNoEntry: false })
   if (!entry) return 'missing'
@@ -83,8 +91,7 @@ export function disableAll(root, agents) {
         if (!lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) continue
         const source = linkTarget(link)
         // Only <library>/<package>/<skill> linked under its own name.
-        if (relative(base, dirname(dirname(source))) !== '' ||
-            basename(source) !== name) continue
+        if (!libraryTarget(base, source, name)) continue
         unlinkSync(link)
         removed++
       }
@@ -106,7 +113,7 @@ export function change(command, agents, skills) {
         continue
       }
       if (enable && state === 'missing') {
-        symlinkSync(source, link, process.platform === 'win32' ? 'junction' : 'dir')
+        createLink(source, link)
         changed++
       } else if (!enable && state === 'linked') {
         unlinkSync(link)
@@ -114,5 +121,82 @@ export function change(command, agents, skills) {
       }
     }
     console.log(`${relative(process.cwd(), path)}: ${changed} link(s) ${enable ? 'created' : 'removed'}`)
+  }
+}
+
+function adoptCopy(path, source) {
+  // Keep the original on the same filesystem, outside the client's skill scan.
+  const backup = join(mkdtempSync(join(dirname(dirname(path)), '.bindrune-backup-')), basename(path))
+  renameSync(path, backup)
+  try {
+    createLink(source, path)
+  } catch (error) {
+    renameSync(backup, path)
+    throw error
+  }
+  console.log(`Backup: ${backup}`)
+}
+
+function repairLink(path, source) {
+  const previous = readlinkSync(path)
+  unlinkSync(path)
+  try {
+    createLink(source, path)
+  } catch (error) {
+    createLink(previous, path)
+    throw error
+  }
+}
+
+export function sync(root, agents, adopt = false) {
+  const paths = agents.map(destination)
+  const library = catalog(root)
+  if (!library.size) throw Error(`No packages found in ${root}`)
+  const base = realpathSync(root)
+  const sources = new Map()
+  for (const skills of library.values()) {
+    for (const { skill, source } of skills) {
+      if (!sources.has(skill)) sources.set(skill, [])
+      sources.get(skill).push(source)
+    }
+  }
+
+  for (const path of paths) {
+    if (!lstatSync(path, { throwIfNoEntry: false })) continue
+    let current = 0
+    let repaired = 0
+    let adopted = 0
+    let skipped = 0
+    for (const entry of readdirSync(path, { withFileTypes: true })) {
+      const name = entry.name
+      const link = join(path, name)
+      const matches = sources.get(name) ?? []
+      if (entry.isSymbolicLink()) {
+        const target = linkTarget(link)
+        if (!libraryTarget(base, target, name)) continue
+        if (matches.some(source => relative(source, target) === '')) {
+          current++
+          continue
+        }
+      } else if (!entry.isDirectory() || !matches.length ||
+                 !lstatSync(join(link, 'SKILL.md'), { throwIfNoEntry: false })?.isFile()) {
+        continue
+      }
+
+      if (matches.length !== 1) {
+        console.warn(`Skipping ${link}: ${matches.length ? 'ambiguous' : 'missing'} library skill`)
+        skipped++
+      } else if (entry.isSymbolicLink()) {
+        repairLink(link, matches[0])
+        repaired++
+      } else if (adopt) {
+        adoptCopy(link, matches[0])
+        adopted++
+      } else {
+        console.warn(`Skipping local directory ${link}. Use --adopt-copies to back it up and link it.`)
+        skipped++
+      }
+    }
+    console.log(`${relative(process.cwd(), path)}: ${current} current, ${repaired} repaired, ${adopted} adopted, ${skipped} skipped`)
   }
 }
