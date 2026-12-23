@@ -275,6 +275,24 @@ test('sync skips ambiguous and missing sources, manual files and external links'
   assert.equal(readFileSync(join(base, 'file'), 'utf8'), 'private')
 })
 
+test('sync compares local copies by relative path and bytes without overwriting edits', t => {
+  const { run, project, library } = setup(t)
+  const copy = join(project, '.codex/skills/solo')
+  for (const dir of [copy, join(library, 'solo/solo')]) {
+    mkdirSync(join(dir, 'assets'), { recursive: true })
+    writeFileSync(join(dir, 'SKILL.md'), 'solo/solo')
+    writeFileSync(join(dir, 'assets/icon'), Buffer.from([0, 255]))
+  }
+  assert.match(run('sync'), /matches library/)
+  const icon = join(copy, 'assets/icon')
+  writeFileSync(icon, Buffer.from([0, 254]))
+  assert.match(run('sync'), /differs from library/)
+  assert.deepEqual(readFileSync(icon), Buffer.from([0, 254]))
+  writeFileSync(icon, Buffer.from([0, 255]))
+  renameSync(icon, join(copy, 'assets/logo'))
+  assert.match(run('sync'), /differs from library/)
+})
+
 test('sync requires opt-in to replace a standalone copy and preserves the original', t => {
   const { run, project, library } = setup(t)
   const dir = join(project, '.gemini/skills/solo')

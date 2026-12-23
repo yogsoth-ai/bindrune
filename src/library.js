@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, renameSync,
   statSync, symlinkSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { contentReader } from './content.js'
 
 export const targets = [
   'claude', 'codex', 'gemini', 'agents', 'opencode', 'pi', 'dsh', 'github',
@@ -149,6 +150,7 @@ function repairLink(path, source) {
 }
 
 export function sync(root, agents, adopt = false) {
+  const digest = contentReader()
   const paths = agents.map(destination)
   const library = catalog(root)
   if (!library.size) throw Error(`No packages found in ${root}`)
@@ -193,7 +195,8 @@ export function sync(root, agents, adopt = false) {
         adoptCopy(link, matches[0])
         adopted++
       } else {
-        console.warn(`Skipping local directory ${link}. Use --adopt-copies to back it up and link it.`)
+        const comparison = digest(link) === digest(matches[0]) ? 'matches library' : 'differs from library'
+        console.warn(`Skipping local directory ${link} (${comparison}). Use --adopt-copies to back it up and link it.`)
         skipped++
       }
     }
