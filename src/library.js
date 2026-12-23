@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathS
   statSync, symlinkSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { contentReader } from './content.js'
+import { snapshots } from './snapshots.js'
 
 export const targets = [
   'claude', 'codex', 'gemini', 'agents', 'opencode', 'pi', 'dsh', 'github',
@@ -103,8 +104,10 @@ export function disableAll(root, agents) {
 
 export function change(command, agents, skills) {
   const enable = command === 'enable'
+  const digest = contentReader()
   for (const path of agents.map(destination)) {
     if (enable) mkdirSync(path, { recursive: true })
+    const history = enable && snapshots(path)
     let changed = 0
     for (const { skill, source } of skills) {
       const link = join(path, skill)
@@ -114,6 +117,7 @@ export function change(command, agents, skills) {
         continue
       }
       if (enable && state === 'missing') {
+        history.record(source, digest(source))
         createLink(source, link)
         changed++
       } else if (!enable && state === 'linked') {
@@ -121,6 +125,7 @@ export function change(command, agents, skills) {
         changed++
       }
     }
+    if (enable) history.save()
     console.log(`${relative(process.cwd(), path)}: ${changed} link(s) ${enable ? 'created' : 'removed'}`)
   }
 }
@@ -166,6 +171,9 @@ export function sync(root, agents, adopt = false) {
   for (const path of paths) {
     if (!lstatSync(path, { throwIfNoEntry: false })) continue
     let current = 0
+    let updated = 0
+    let baseline = 0
+    const history = snapshots(path)
     let repaired = 0
     let adopted = 0
     let skipped = 0
@@ -176,8 +184,16 @@ export function sync(root, agents, adopt = false) {
       if (entry.isSymbolicLink()) {
         const target = linkTarget(link)
         if (!libraryTarget(base, target, name)) continue
-        if (matches.some(source => relative(source, target) === '')) {
-          current++
+        const source = matches.find(source => relative(source, target) === '')
+        if (source) {
+          const hash = digest(source)
+          const previous = history.record(source, hash)
+          if (previous === undefined) baseline++
+          else if (previous === hash) current++
+          else {
+            updated++
+            console.log(`Updated: ${relative(process.cwd(), link)}`)
+          }
           continue
         }
       } else if (!entry.isDirectory() || !matches.length ||
@@ -189,9 +205,11 @@ export function sync(root, agents, adopt = false) {
         console.warn(`Skipping ${link}: ${matches.length ? 'ambiguous' : 'missing'} library skill`)
         skipped++
       } else if (entry.isSymbolicLink()) {
+        history.record(matches[0], digest(matches[0]))
         repairLink(link, matches[0])
         repaired++
       } else if (adopt) {
+        history.record(matches[0], digest(matches[0]))
         adoptCopy(link, matches[0])
         adopted++
       } else {
@@ -200,6 +218,7 @@ export function sync(root, agents, adopt = false) {
         skipped++
       }
     }
-    console.log(`${relative(process.cwd(), path)}: ${current} current, ${repaired} repaired, ${adopted} adopted, ${skipped} skipped`)
+    history.save()
+    console.log(`${relative(process.cwd(), path)}: ${current} current, ${updated} updated, ${baseline} baselined, ${repaired} repaired, ${adopted} adopted, ${skipped} skipped`)
   }
 }

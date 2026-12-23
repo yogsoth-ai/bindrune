@@ -24,7 +24,7 @@ function setup(t) {
   function run(args, expected = 0) {
     const result = spawnSync(process.execPath, [cli, ...args.split(' ')], {
       cwd: project, encoding: 'utf8',
-      env: { ...process.env, BINDRUNE_SKILLS: library },
+      env: { ...process.env, HOME: root, USERPROFILE: root, BINDRUNE_SKILLS: library },
     })
     assert.equal(result.status, expected, result.stderr + result.stdout)
     return result.stdout + result.stderr
@@ -232,7 +232,7 @@ test('sync uses the live library for existing skills only, including supporting 
   const output = run('sync')
   for (const agent of ['gemini', 'codex']) {
     const base = join(project, '.' + agent, 'skills')
-    assert.match(output, new RegExp(agent + '.*3 current'))
+    assert.match(output, new RegExp(agent + '.*1 current, 2 updated'))
     assert.equal(readFileSync(join(base, 'plan/SKILL.md'), 'utf8'), 'new plan')
     assert.equal(readFileSync(join(base, 'build/guide.md'), 'utf8'), 'new guide')
     assert.ok(!existsSync(join(base, 'extra')))
@@ -251,7 +251,7 @@ test('sync repairs a uniquely relocated library skill only in selected agents', 
   assert.ok(!existsSync(join(project, '.pi/skills/build')))
   assert.ok(!existsSync(join(project, '.gemini/skills/plan')))
   assert.match(run('sync'), /gemini.*2 repaired/)
-  assert.match(run('sync'), /gemini.*2 current, 0 repaired/)
+  assert.match(run('sync'), /gemini.*2 current, 0 updated, 0 baselined, 0 repaired/)
 })
 
 test('sync skips ambiguous and missing sources, manual files and external links', t => {
