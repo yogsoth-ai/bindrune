@@ -241,6 +241,44 @@ test('sync uses the live library for existing skills only, including supporting 
   assert.ok(!existsSync(join(project, '.claude/skills/plan')))
 })
 
+test('sync baselines pre-existing links and reports edits once per selected agent', t => {
+  const { run, project, library } = setup(t)
+  const source = join(library, 'ekko/ekko')
+  mkdirSync(source, { recursive: true })
+  writeFileSync(join(source, 'SKILL.md'), 'before')
+  for (const agent of ['claude', 'codex', 'gemini']) {
+    const dir = join(project, '.' + agent, 'skills')
+    mkdirSync(dir, { recursive: true })
+    symlinkSync(source, join(dir, 'ekko'), linkType)
+  }
+  assert.equal(run('sync').match(/1 baselined/g).length, 3)
+  writeFileSync(join(project, '.codex/skills/ekko/SKILL.md'), 'edited')
+  run('enable ekko --agents codex')
+  const one = run('sync --agents codex')
+  assert.match(one, /Updated: .*codex.*ekko/)
+  assert.match(one, /0 current, 1 updated/)
+  const rest = run('sync')
+  assert.match(rest, /codex.*1 current, 0 updated/)
+  assert.match(rest, /Updated: .*claude.*ekko/)
+  assert.match(rest, /Updated: .*gemini.*ekko/)
+  assert.equal(run('sync').match(/1 current, 0 updated/g).length, 3)
+})
+
+test('sync detects nested additions and removals without following link cycles', t => {
+  const { run, library } = setup(t)
+  const root = join(library, 'solo/solo')
+  mkdirSync(join(root, 'refs'))
+  symlinkSync(root, join(root, 'refs/loop'), linkType)
+  run('enable solo --agents pi')
+  const note = join(root, 'refs/guide.md')
+  writeFileSync(note, 'guide')
+  assert.match(run('sync'), /1 updated/)
+  writeFileSync(note, 'guide')
+  assert.match(run('sync'), /1 current, 0 updated/)
+  unlinkSync(note)
+  assert.match(run('sync'), /1 updated/)
+})
+
 test('sync repairs a uniquely relocated library skill only in selected agents', t => {
   const { run, project, library } = setup(t)
   run('enable tools --agents pi gemini')
