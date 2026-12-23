@@ -249,9 +249,11 @@ test('sync baselines pre-existing links and reports edits once per selected agen
   for (const agent of ['claude', 'codex', 'gemini']) {
     const dir = join(project, '.' + agent, 'skills')
     mkdirSync(dir, { recursive: true })
-    symlinkSync(source, join(dir, 'ekko'), linkType)
+    // Match enable's canonical target even when macOS aliases /var to /private/var.
+    symlinkSync(realpathSync(source), join(dir, 'ekko'), linkType)
   }
-  assert.equal(run('sync').match(/1 baselined/g).length, 3)
+  const initial = run('sync')
+  assert.equal(initial.match(/1 baselined/g)?.length, 3, initial)
   writeFileSync(join(project, '.codex/skills/ekko/SKILL.md'), 'edited')
   run('enable ekko --agents codex')
   const one = run('sync --agents codex')
@@ -261,7 +263,8 @@ test('sync baselines pre-existing links and reports edits once per selected agen
   assert.match(rest, /codex.*1 current, 0 updated/)
   assert.match(rest, /Updated: .*claude.*ekko/)
   assert.match(rest, /Updated: .*gemini.*ekko/)
-  assert.equal(run('sync').match(/1 current, 0 updated/g).length, 3)
+  const final = run('sync')
+  assert.equal(final.match(/1 current, 0 updated/g)?.length, 3, final)
 })
 
 test('sync detects nested additions and removals without following link cycles', t => {
