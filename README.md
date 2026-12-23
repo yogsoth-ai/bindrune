@@ -48,7 +48,7 @@ bindrune disable xqc --agents claude
 | `enable` | Create missing directories and link every skill in each named package. |
 | `disable` | Remove only links at the expected names pointing to the selected library skills. |
 | `disable --all` | Remove all matching skill links for the current project or selected agents. |
-| `sync` | Check already enabled skills against the local library and repair links to relocated skills. |
+| `sync` | Report content changes in enabled skills, compare local copies and repair links to relocated skills. |
 | `status` | Count matching links for each active package and target. A count like `1/2` indicates a partial installation. |
 
 ### Sync existing skills
@@ -58,11 +58,22 @@ bindrune sync
 bindrune sync --agents gemini codex
 ```
 
-Run this from the project root after updating your local library. A working link already exposes changes to `SKILL.md` and supporting files, so it counts as current. If a link points to a missing skill in this library, Bindrune can repair it when exactly one package now contains that directory name. Missing or ambiguous matches are reported and left in place.
+Run this from the project root after updating your local library. Edits through any project link immediately change the shared files. Sync reports what changed since each agent last saw that skill. For example, editing an enabled `ekko` skill and running `bindrune sync --agents codex` might print
+
+```text
+Updated: .codex/skills/ekko
+.codex/skills: 334 current, 1 updated, 0 baselined, 0 repaired, 0 adopted, 0 skipped
+```
+
+New links get a baseline when you enable them. The first sync of older links counts them as `baselined` because their earlier contents are unknown. On later runs, `updated` identifies changed skills and `current` counts unchanged ones. Syncing only Codex leaves other agents' histories intact.
+
+Bindrune stores hashes under `~/.bindrune/sync-v1/` per project and agent. Deleting this history resets the baseline. SHA-256 covers the relative names and bytes of files throughout each skill, including supporting files. It ignores timestamps and `.git` entries and records nested link targets without following them.
+
+If a link points to a missing skill in this library, Bindrune can repair it when exactly one package now contains that directory name. Missing or ambiguous matches are reported and left in place.
 
 For example, if Gemini and Codex have `plan` and `build` enabled, both see edits to those skills. A newly added `review` skill stays disabled, and a Claude project without those links stays unchanged. Sync reads the local library only. Restart or reload your agent if it caches skills.
 
-Links outside the library and ordinary project directories stay untouched by default. To migrate older copies, run `bindrune sync --adopt-copies --agents gemini`. This option matches **by directory name**. A directory with a regular `SKILL.md` and one matching library skill moves to a printed backup path beside the agent's `skills/` directory. A new link takes its place. This can include custom skills with matching names. Keep backups out of Git.
+Sync skips external links. For standalone copies with a unique library match, it reports whether the contents match and leaves the copy in place. To migrate older copies, run `bindrune sync --adopt-copies --agents gemini`. This option matches **by directory name**. A directory with a regular `SKILL.md` and one matching library skill moves to a printed backup path beside the agent's `skills/` directory. A new link takes its place. This can include custom skills with matching names. Keep backups out of Git.
 
 ### Disable all packages
 

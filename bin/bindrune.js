@@ -13,8 +13,9 @@ const usage = `Bindrune — project skill packages
   bindrune disable <package...> [--agents <agent...>]
   bindrune disable --all [--agents <agent...>]
 
-Sync checks existing skills only. --adopt-copies backs up matching local skills
-and replaces them with links to the library.
+Sync reports changed files by skill and repairs relocated links. The first sync
+records a baseline for older links. --adopt-copies backs up matching local
+skills and replaces them with links to the library.
 Use disable --all to remove all links to this library in the selected agents.
 Omit --agents to use existing agent directories in the current project.
 Agents: ${targets.join(', ')}. Use agents for the shared .agents directory.
