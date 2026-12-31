@@ -1,6 +1,4 @@
-# Local skill library
 /skills/
-
-# Local agent configuration
-/.codex/
-/context/
+/SKILLS.json
+/node_modules/
+/.bindrune-*

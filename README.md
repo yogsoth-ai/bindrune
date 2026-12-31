@@ -1,129 +1,201 @@
 # Bindrune
 
-Enable skill packages for the AI agents configured in a project. Each skill stays in your local library. Bindrune links its entire directory into the project so edits and supporting files stay available.
+Bindrune manages a shared library of skills for coding agents. Install skills from GitHub once, group them into local packages, and choose which packages each project and agent can use.
 
-## Install
+## Quick start
 
-Use Node.js 20 or newer and npm.
+Use Node.js 20 or newer, npm, and Git with sparse checkout support.
 
 ```sh
 git clone https://github.com/yogsoth-ai/bindrune.git
 cd bindrune
 npm link
+bindrune --help
 ```
 
-Keep this checkout in place. The global `bindrune` command runs the CLI from here. It has no runtime dependencies.
+Keep the checkout in place. The linked command runs from this directory. You can also run `node bin/bindrune.js --help` directly from the checkout.
 
-## Add packages
-
-Create `skills/` in the checkout. This directory is ignored by Git and excluded from distribution. Put each skill inside a package, including single-skill packages.
-
-```text
-skills/
-  superpowers/
-    brainstorming/SKILL.md
-    writing-plans/SKILL.md
-  xqc/
-    xqc/SKILL.md
-```
-
-To use an existing library, set `BINDRUNE_SKILLS` to the absolute path of the directory **containing the packages**. In Windows CMD, for example, use `set "BINDRUNE_SKILLS=D:\my-library\skills"`. Keep the same path when disabling links.
-
-## Use it in a project
-
-Open a terminal in the project root. The current working directory determines where Bindrune writes links.
+Install skills from any working directory. Bindrune stores them in `skills/<package>/<skill>/` inside the checkout and records their GitHub URLs in `SKILLS.json`.
 
 ```sh
+bindrune list anthropics/skills
+bindrune install anthropics/skills --to anthropics-skills --skills pdf docx xlsx
+bindrune install obra/superpowers
 bindrune list
-bindrune enable superpowers xqc
-bindrune enable xqc --agents claude codex
-bindrune status
-bindrune sync
-bindrune disable xqc --agents claude
+bindrune list anthropics-skills
 ```
+
+Then run these commands from the root of the project that will use the skills.
+
+```sh
+bindrune agents
+bindrune enable anthropics-skills superpowers --agents claude codex
+bindrune status
+```
+
+## Manage a project
+
+Project commands operate on the current directory. Each project can enable a different set of packages from the same library.
 
 | Command | Behavior |
 | --- | --- |
-| `list` | Show available packages and their skill counts. |
-| `enable` | Create missing directories and link every skill in each named package. |
-| `disable` | Remove only links at the expected names pointing to the selected library skills. |
-| `disable --all` | Remove all matching skill links for the current project or selected agents. |
-| `sync` | Report content changes in enabled skills, compare local copies and repair links to relocated skills. |
-| `status` | Count matching links for each active package and target. A count like `1/2` indicates a partial installation. |
-
-### Sync existing skills
-
-```sh
-bindrune sync
-bindrune sync --agents gemini codex
-```
-
-Run this from the project root after updating your local library. Edits through any project link immediately change the shared files. Sync reports what changed since each agent last saw that skill. For example, editing an enabled `ekko` skill and running `bindrune sync --agents codex` might print
-
-```text
-Updated: .codex/skills/ekko
-.codex/skills: 334 current, 1 updated, 0 baselined, 0 repaired, 0 adopted, 0 skipped
-```
-
-New links get a baseline when you enable them. The first sync of older links counts them as `baselined` because their earlier contents are unknown. On later runs, `updated` identifies changed skills and `current` counts unchanged ones. Syncing only Codex leaves other agents' histories intact.
-
-Bindrune stores hashes under `~/.bindrune/sync-v1/` per project and agent. Deleting this history resets the baseline. SHA-256 covers the relative names and bytes of files throughout each skill, including supporting files. It ignores timestamps and `.git` entries and records nested link targets without following them.
-
-If a link points to a missing skill in this library, Bindrune can repair it when exactly one package now contains that directory name. Missing or ambiguous matches are reported and left in place.
-
-For example, if Gemini and Codex have `plan` and `build` enabled, both see edits to those skills. A newly added `review` skill stays disabled, and a Claude project without those links stays unchanged. Sync reads the local library only. Restart or reload your agent if it caches skills.
-
-Sync skips external links. For standalone copies with a unique library match, it reports whether the contents match and leaves the copy in place. To migrate older copies, run `bindrune sync --adopt-copies --agents gemini`. This option matches **by directory name**. A directory with a regular `SKILL.md` and one matching library skill moves to a printed backup path beside the agent's `skills/` directory. A new link takes its place. This can include custom skills with matching names. Keep backups out of Git.
-
-### Disable all packages
-
-Run these commands from the project root. Use the first to clear all detected targets, or the second to clear only two.
-
-```sh
-bindrune disable --all
-bindrune disable --all --agents codex gemini
-```
-
-`--all` replaces the package list. Bindrune removes a link only when its name matches the skill directory under `<library>/<package>/<skill>`. This includes stale links to deleted packages and manually created links that match the same layout. Regular files, local directories, links to other libraries, and source skills stay in place. Running the command again is safe.
-
-Use the same library path you used to enable the packages. Removing a link from `.agents/skills/` affects every client that reads that shared directory.
+| `bindrune agents` | List detected agents and their project directories. |
+| `bindrune enable pkg1 pkg2` | Link every skill in the selected packages into each target agent's skills directory. |
+| `bindrune status` | Show the number of linked skills per agent and package. A count of `2/3` means two of three skills are enabled. |
+| `bindrune sync` | Report changes to enabled skills and repair broken links when there is a unique match. |
+| `bindrune disable pkg1 pkg2` | Remove matching links and keep the library files. |
+| `bindrune disable --all` | Remove all links matching this library's package layout, including broken links left by deleted packages. |
 
 ### Select agents
 
-Both `enable` and `disable` accept multiple packages. Without `--agents`, Bindrune checks only the current directory for the real directories in the table below. For example, if the project contains `.pi/` and `.gemini/`, `bindrune enable xqc` creates `.pi/skills/xqc` and `.gemini/skills/xqc`. Empty directories count. Files, linked agent directories and nested projects are skipped.
+Append `--agents` and one or more names to `enable`, `disable`, `status`, or `sync` to override automatic detection.
 
-Use `--agents` to select targets explicitly. This overrides detection and allows `enable` to create new agent directories. If detection finds no targets, the command exits with an error and suggests `--agents`. The presence of a directory alone counts, so a project with `.github/` for CI also matches the GitHub Copilot target.
+```sh
+bindrune sync --agents codex
+bindrune disable anthropics-skills --agents claude
+bindrune disable --all --agents claude codex
+```
 
-| Target | Project directory |
+Without `--agents`, Bindrune selects existing agent directories in the current directory, including empty directories. It skips symlinked agent roots, files, and nested projects. With explicit targets, `enable` creates missing directories.
+
+Supported names are `claude`, `codex`, `gemini`, `agents`, `opencode`, `pi`, `dsh`, `github`, `cursor`, `windsurf`, `kiro`, `trae`, `codebuddy`, `continue`, and `lingma`. Each name maps to `.<agent>/skills/`. The `agents` target uses the shared `.agents/skills/` directory. The `github` target uses `.github/skills/` for GitHub Copilot. A `.github/` directory created for CI also triggers detection.
+
+### How links work
+
+For example, `.codex/skills/pdf` can point to `skills/anthropics-skills/pdf` in the library. Bindrune links the entire skill directory, including scripts and supporting files. It uses directory symlinks on Linux and macOS and directory junctions on Windows.
+
+**Editing a file through a link changes the shared copy for every project.** Bindrune leaves existing files, local directories, and links to other sources in place. If two enabled packages contain the same skill name, the first link stays in place.
+
+### Sync changes and migrate copies
+
+Bindrune records a baseline when it creates a link. For older links, the first sync establishes that baseline. Later runs report changes to `SKILL.md` and supporting files. Each project and agent has a separate history under `~/.bindrune/sync-v1/`.
+
+`bindrune sync` works locally. If you install more skills into a package after enabling it, run `bindrune enable <package>` again to link the additions.
+
+By default, sync compares standalone copies with library skills and leaves the copies in place. To migrate them for one agent, run the following command.
+
+```sh
+bindrune sync --adopt-copies --agents codex
+```
+
+**Adoption matches by directory name, including locally edited copies.** When exactly one library skill matches, Bindrune moves the original directory into a `.bindrune-backup-*` directory under the agent root, prints the backup path, and creates a link. It skips ambiguous matches.
+
+## Manage the local library
+
+| Command | Behavior |
 | --- | --- |
-| `claude` | `.claude/skills/` |
-| `codex` | `.codex/skills/` |
-| `gemini` | `.gemini/skills/` |
-| `agents` | `.agents/skills/` |
-| `opencode` | `.opencode/skills/` |
-| `pi` | `.pi/skills/` |
-| `dsh` | `.dsh/skills/` |
-| `github` (GitHub Copilot) | `.github/skills/` |
-| `cursor` | `.cursor/skills/` |
-| `windsurf` | `.windsurf/skills/` |
-| `kiro` | `.kiro/skills/` |
-| `trae` | `.trae/skills/` |
-| `codebuddy` | `.codebuddy/skills/` |
-| `continue` | `.continue/skills/` |
-| `lingma` | `.lingma/skills/` |
+| `bindrune list` | List local packages, the total package count, and the number of skills in each package. |
+| `bindrune list pkg` | List installed skills in one local package. |
+| `bindrune list org/pkg` | List available skills on GitHub. Also accepts a GitHub directory URL. |
+| `bindrune install org/pkg` | Install all available skills into `skills/pkg/`. |
+| `bindrune install org/pkg --to local` | Merge skills into `skills/local/`. A trailing slash is optional. Package names cannot contain whitespace or nested paths. |
+| `bindrune install org/pkg --skills a b` | Install only `a` and `b`. Use `--to` before or after the selection. |
+| `bindrune update` | Compare complete skill directories and download changed skills. |
+| `bindrune delete pkg1 pkg2` | Delete whole packages and their source records. |
 
-Choose `--agents agents` for clients that discover project skills through the shared `.agents/skills` path, including Codex. Other clients can pick up those skills too. The `codex` target writes only to `.codex/skills`. Status reports filesystem links. Client discovery and global skills are separate.
+You can also pass an HTTPS GitHub repository URL. The aliases `--skill` and `-s` work like `--skills`. Use `--all` or `--skill '*'` to select everything. Use `bindrune install org/pkg --list` to preview the catalog. Installation copies files without prompting and accepts `--copy` and `-y`.
 
-Bindrune uses directory junctions on Windows and symbolic links on macOS and Linux. For example, enabling `superpowers` for Claude links `.claude/skills/brainstorming` directly to `skills/superpowers/brainstorming`.
+### Combine multiple sources
 
-Existing files, directories and links to other locations are skipped with a warning. To switch packages with the same skill name, disable the first before enabling the second. Leave the agent directory and its `skills` parent as real directories.
+Use the same `--to` name across installs to build a package from several repositories or plugins.
 
-The CLI reads the current library and links on every run. Disable packages before moving the library. Keep machine-specific links out of your project's Git history, for example with local rules in `.git/info/exclude`.
+```sh
+bindrune install anthropics/skills --to toolkit --skills pdf docx
+bindrune install obra/superpowers --to toolkit --skills brainstorming
+bindrune install https://github.com/cursor/plugins/tree/main/pstack --to toolkit --skills why
+bindrune list toolkit
+```
 
-## Development
+All four skills sit directly under `skills/toolkit/`.
 
-Run `npm ci` and `npm test`. The tests use temporary projects and fixture libraries.
+```text
+skills/toolkit/
+  brainstorming/SKILL.md
+  docx/SKILL.md
+  pdf/SKILL.md
+  why/SKILL.md
+```
+
+Run `bindrune enable toolkit` to enable them together. Each skill keeps its own source for updates. Running `bindrune delete toolkit` removes the whole package.
+
+### Install from a GitHub subdirectory
+
+For repositories that contain several plugins, pass the GitHub URL of the plugin directory. Bindrune treats that directory as the package root. These commands look only under `pstack/skills/` on the `main` branch of `cursor/plugins`.
+
+```sh
+bindrune list https://github.com/cursor/plugins/tree/main/pstack
+bindrune install https://github.com/cursor/plugins/tree/main/pstack
+```
+
+The last directory name becomes the default package name, so this example installs into `skills/pstack/`. You can override it and select individual skills.
+
+```sh
+bindrune install https://github.com/cursor/plugins/tree/main/pstack --to cursor-pstack --skills architect why
+```
+
+GitHub directory URLs can specify a branch, a tag, or a full commit SHA. A commit SHA pins the source to that revision.
+
+### Selection and download progress
+
+Bindrune searches recursively under the source's `skills/` directory for folders containing `SKILL.md`. It flattens category directories and preserves the contents of each skill. If two sources have the same skill name, use separate local package names to avoid a conflict.
+
+Before downloading, Bindrune checks the source URLs in `SKILLS.json` and the local `SKILL.md` files. It skips installed skills and preserves local edits. If all explicitly selected skills are present, the command completes offline and leaves the manifest untouched.
+
+An entire-package install checks GitHub for new skills. Reinstalling also restores missing skill directories or missing `SKILL.md` files. An unknown selection cancels the install.
+
+Installed skills appear first in the order requested. Bindrune downloads up to four skills at a time and prints each completion as it happens. In this example, `pdf` is already installed.
+
+```text
+Checking anthropics/skills on GitHub...
+Installing to skills/anthropics-skills/ — 3 skills:
+- pdf from https://github.com/anthropics/skills/tree/main/skills/pdf — already installed.
+- xlsx from https://github.com/anthropics/skills/tree/main/skills/xlsx — download complete.
+- docx from https://github.com/anthropics/skills/tree/main/skills/docx — download complete.
+Download and installation complete.
+```
+
+When there are new skills, the final message appears after the package and manifest are saved. A failed download leaves the previous package and manifest intact.
+
+## Update installed skills
+
+Run `bindrune update` from any directory. Bindrune groups installed skills by repository, revision, and source directory. It checks only skills with a recorded source and a local `SKILL.md`. If you installed only `pdf` and `docx`, those are the only two it checks. Use `bindrune install` to add more.
+
+Bindrune compares the local Git tree hash for each skill with the upstream tree hash. The comparison covers paths, file contents, executable permissions, and symlink targets. Timestamps and unrelated repository commits do not trigger downloads. If a skill moves upstream without changing content, Bindrune updates its URL and leaves the local files in place.
+
+**Local edits also count as differences.** Bindrune verifies the download, backs up the old directory, and replaces the entire skill with the upstream version. The printed backup path is under `.bindrune-backup-*` in the checkout, organized by package and skill. Project links immediately point to the new files. Run `bindrune sync` in a project to see what changed.
+
+If an upstream skill disappears, Bindrune warns you and keeps the local copy. If a download or verification fails, or if a local file changes during the download, Bindrune rolls back that source's replacements, continues with the other sources, and exits with a nonzero status.
+
+## Delete local packages
+
+Use the exact local names shown by `bindrune list`, including any names chosen with `--to`. Separate multiple names with spaces.
+
+```sh
+bindrune list
+bindrune delete anthropics-skills superpowers
+```
+
+**Deletion removes the entire package directory, including local edits.** Bindrune validates every package name before removing anything. An unknown name cancels the batch. Duplicate names count once. Skill-level deletion is unsupported.
+
+Run `bindrune disable <package>` in each project before deleting a package. Deletion affects only the library. If you have already deleted a package, `bindrune disable --all` can remove the dangling links along with other Bindrune links in that project.
+
+## Source records
+
+The checkout's `SKILLS.json` maps each local package name to an array of GitHub skill directory URLs. The `toolkit` example above produces this entry.
+
+```json
+{
+  "toolkit": [
+    "https://github.com/obra/superpowers/tree/main/skills/brainstorming",
+    "https://github.com/anthropics/skills/tree/main/skills/docx",
+    "https://github.com/anthropics/skills/tree/main/skills/pdf",
+    "https://github.com/cursor/plugins/tree/main/pstack/skills/why"
+  ]
+}
+```
+
+Each URL preserves the original repository, branch or revision, subdirectory, and category path. When you omit a revision, Bindrune uses the default branch at install time. It merges and deduplicates entries by skill directory name and sorts them by name. It also reads older manifests that wrap the URL array in a `skills` field.
 
 ## License
 
-[MIT + NO CLAUDE (MITNC-1.0)](LICENSE). Each skill in your own library retains its original license.
+Bindrune uses the [MITNC-1.0 license](LICENSE). Each skill retains its upstream license.

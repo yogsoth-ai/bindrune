@@ -1,31 +1,12 @@
 {
   "name": "bindrune",
-  "version": "1.3.0",
-  "description": "Manage skill packages per project for Claude Code, Codex, and Gemini CLI.",
-  "license": "SEE LICENSE IN LICENSE",
+  "version": "0.1.0",
+  "private": true,
   "type": "module",
   "bin": {
     "bindrune": "bin/bindrune.js"
   },
-  "files": [
-    "bin",
-    "src"
-  ],
   "engines": {
     "node": ">=20"
-  },
-  "scripts": {
-    "test": "node --test test/cli.test.js"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/yogsoth-ai/bindrune.git"
-  },
-  "keywords": [
-    "agent-skills",
-    "cli",
-    "claude-code",
-    "codex",
-    "gemini-cli"
-  ]
+  }
 }

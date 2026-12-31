@@ -1,224 +1,242 @@
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, renameSync,
-  statSync, symlinkSync, unlinkSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
-import { contentReader } from './content.js'
-import { snapshots } from './snapshots.js'
+import { randomUUID } from 'node:crypto'
+import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync,
+  writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { gitTreeHash } from './content.js'
+import { githubSource, recordedSkill } from './source.js'
 
-export const targets = [
-  'claude', 'codex', 'gemini', 'agents', 'opencode', 'pi', 'dsh', 'github',
-  'cursor', 'windsurf', 'kiro', 'trae', 'codebuddy', 'continue', 'lingma',
-]
+const root = fileURLToPath(new URL('../', import.meta.url))
+export const library = join(root, 'skills')
+const manifest = join(root, 'SKILLS.json')
+const stat = path => lstatSync(path, { throwIfNoEntry: false })
 
-export function detectTargets() {
-  return targets.filter(agent =>
-    lstatSync(resolve('.' + agent), { throwIfNoEntry: false })?.isDirectory())
-}
-
-function folders(path) {
+function directories(path) {
+  if (!stat(path)?.isDirectory()) return []
   return readdirSync(path, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
-    .map(entry => entry.name)
+    .filter(item => item.isDirectory() && !item.name.startsWith('.'))
+    .map(item => item.name)
     .sort()
 }
 
-export function catalog(root) {
-  const library = new Map()
-  if (!statSync(root, { throwIfNoEntry: false })) {
-    if (process.env.BINDRUNE_SKILLS) throw Error(`Missing library: ${root}`)
-    return library
+function installedSkills(path) {
+  return directories(path).filter(name => stat(join(path, name, 'SKILL.md'))?.isFile())
+}
+
+export function localPackages() {
+  const packages = new Map()
+  for (const pkg of directories(library)) {
+    const names = installedSkills(join(library, pkg))
+    if (names.length) packages.set(pkg, names)
   }
-  const base = realpathSync(root)
-  for (const name of folders(base)) {
-    const folder = join(base, name)
-    const skills = folders(folder)
-      .map(skill => ({ skill, source: join(folder, skill) }))
-      .filter(({ source }) => statSync(join(source, 'SKILL.md'), { throwIfNoEntry: false })?.isFile())
-    if (skills.length) library.set(name, skills)
-  }
-  return library
+  return packages
 }
 
-// Validate both parents before modifying any agent in a batch.
-function destination(agent) {
-  const parent = resolve('.' + agent)
-  const path = join(parent, 'skills')
-  for (const dir of [parent, path]) {
-    const entry = lstatSync(dir, { throwIfNoEntry: false })
-    if (entry && !entry.isDirectory()) throw Error(`Expected a real directory: ${dir}`)
-  }
-  return path
-}
-
-function linkTarget(link) {
-  return resolve(dirname(link), readlinkSync(link))
-}
-
-function libraryTarget(base, source, name) {
-  return relative(base, dirname(dirname(source))) === '' && basename(source) === name
-}
-
-function createLink(source, link) {
-  symlinkSync(source, link, process.platform === 'win32' ? 'junction' : 'dir')
-}
-
-function inspect(link, source) {
-  const entry = lstatSync(link, { throwIfNoEntry: false })
-  if (!entry) return 'missing'
-  return entry.isSymbolicLink() && relative(source, linkTarget(link)) === '' ? 'linked' : 'occupied'
-}
-
-export function status(library) {
-  const rows = []
-  for (const agent of detectTargets()) {
-    const path = destination(agent)
-    if (!lstatSync(path, { throwIfNoEntry: false })) continue
-    const entries = new Set(readdirSync(path))
-    for (const [name, skills] of library) {
-      const count = skills.filter(({ skill, source }) =>
-        entries.has(skill) && inspect(join(path, skill), source) === 'linked').length
-      if (count) rows.push(`${agent}  ${name}  ${count}/${skills.length}`)
-    }
-  }
-  console.log(rows.length ? ['AGENT  PACKAGE  LINKED', ...rows].join('\n') : 'No packages enabled.')
-}
-
-// Read project links directly so removed packages can still be disabled.
-export function disableAll(root, agents) {
-  const base = statSync(root, { throwIfNoEntry: false }) ? realpathSync(root) : resolve(root)
-  for (const path of agents.map(destination)) {
-    let removed = 0
-    if (lstatSync(path, { throwIfNoEntry: false })) {
-      for (const name of readdirSync(path)) {
-        const link = join(path, name)
-        if (!lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) continue
-        const source = linkTarget(link)
-        // Only <library>/<package>/<skill> linked under its own name.
-        if (!libraryTarget(base, source, name)) continue
-        unlinkSync(link)
-        removed++
-      }
-    }
-    console.log(`${relative(process.cwd(), path)}: ${removed} link(s) removed`)
-  }
-}
-
-export function change(command, agents, skills) {
-  const enable = command === 'enable'
-  const digest = contentReader()
-  for (const path of agents.map(destination)) {
-    if (enable) mkdirSync(path, { recursive: true })
-    const history = enable && snapshots(path)
-    let changed = 0
-    for (const { skill, source } of skills) {
-      const link = join(path, skill)
-      const state = inspect(link, source)
-      if (state === 'occupied') {
-        console.warn(`Skipping existing entry: ${link}`)
-        continue
-      }
-      if (enable && state === 'missing') {
-        history.record(source, digest(source))
-        createLink(source, link)
-        changed++
-      } else if (!enable && state === 'linked') {
-        unlinkSync(link)
-        changed++
-      }
-    }
-    if (enable) history.save()
-    console.log(`${relative(process.cwd(), path)}: ${changed} link(s) ${enable ? 'created' : 'removed'}`)
-  }
-}
-
-function adoptCopy(path, source) {
-  // Keep the original on the same filesystem, outside the client's skill scan.
-  const backup = join(mkdtempSync(join(dirname(dirname(path)), '.bindrune-backup-')), basename(path))
-  renameSync(path, backup)
+function sources() {
+  if (!stat(manifest)) return {}
   try {
-    createLink(source, path)
+    if (!stat(manifest).isFile()) throw Error('expected a regular file')
+    const data = JSON.parse(readFileSync(manifest, 'utf8'))
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('expected a package map')
+    // Accept the previous { repo, url, skills } format and flatten it on write.
+    for (const [pkg, entry] of Object.entries(data)) {
+      if (Array.isArray(entry?.skills)) data[pkg] = entry.skills
+    }
+    return data
   } catch (error) {
-    renameSync(backup, path)
+    throw Error(`Cannot read SKILLS.json: ${error.message}`)
+  }
+}
+
+function recordedSkills(urls) {
+  const recorded = new Map()
+  try {
+    if (!Array.isArray(urls)) throw Error()
+    for (const url of urls) {
+      const skill = recordedSkill(url)
+      if (recorded.has(skill.name) && recorded.get(skill.name).url !== url) throw Error()
+      recorded.set(skill.name, skill)
+    }
+  } catch {
+    throw Error('Invalid skill URL list in SKILLS.json.')
+  }
+  return recorded
+}
+
+function packageState(pkg) {
+  const registry = sources()
+  const previous = Object.hasOwn(registry, pkg) ? registry[pkg] : undefined
+  const legacy = previous?.repo && previous.skills === undefined && !Array.isArray(previous)
+  if (stat(library) && !stat(library).isDirectory()) throw Error('Expected a directory at skills/.')
+  const dest = join(library, pkg)
+  const existing = stat(dest)
+  if (existing && (!previous || !existing.isDirectory())) {
+    throw Error(`Cannot replace unmanaged path skills/${pkg}.`)
+  }
+  const recorded = recordedSkills(legacy ? [] : previous ?? [])
+  const local = installedSkills(dest)
+  const installed = new Map(local.filter(name => recorded.has(name)).map(name => [name, recorded.get(name)]))
+  return { registry, previous, dest, existing, installed, local }
+}
+
+export function installedSources(pkg) {
+  return packageState(pkg).installed
+}
+
+export function installedUrl(installed, source, name) {
+  const entry = installed.get(name)
+  if (!entry) return
+  const sameRoot = !source.tree.length && entry.source.tree.length === 1 &&
+    source.repo.toLowerCase() === entry.source.repo.toLowerCase()
+  if (!sameRoot && entry.source.key !== source.key) {
+    throw Error(`Skill "${name}" is already installed from ${entry.url}. Choose another --to.`)
+  }
+  return entry.url
+}
+
+// Library changes share a lock. Keep moved directories until the manifest commits.
+function changeLibrary(change) {
+  const stage = join(root, '.bindrune-install')
+  const record = join(stage, 'SKILLS.json')
+  try {
+    mkdirSync(stage)
+  } catch (error) {
+    if (error.code === 'EEXIST') throw Error(`Library change in progress or interrupted. Check ${stage}.`)
     throw error
   }
-  console.log(`Backup: ${backup}`)
-}
-
-function repairLink(path, source) {
-  const previous = readlinkSync(path)
-  unlinkSync(path)
+  const moves = []
+  function move(from, to) {
+    renameSync(from, to)
+    moves.push([from, to])
+  }
+  function save(registry) {
+    writeFileSync(record, JSON.stringify(registry, null, 2) + '\n')
+  }
+  let cleanup = true
   try {
-    createLink(source, path)
+    const result = change({ stage, move, save })
+    if (stat(record)) renameSync(record, manifest)
+    return result
   } catch (error) {
-    createLink(previous, path)
+    // Keep the backup if rollback itself fails.
+    cleanup = false
+    for (const [from, to] of moves.reverse()) renameSync(to, from)
+    cleanup = true
     throw error
+  } finally {
+    if (cleanup) rmSync(stage, { recursive: true, force: true })
   }
 }
 
-export function sync(root, agents, adopt = false) {
-  const digest = contentReader()
-  const paths = agents.map(destination)
-  const library = catalog(root)
-  if (!library.size) throw Error(`No packages found in ${root}`)
-  const base = realpathSync(root)
-  const sources = new Map()
-  for (const skills of library.values()) {
-    for (const { skill, source } of skills) {
-      if (!sources.has(skill)) sources.set(skill, [])
-      sources.get(skill).push(source)
+export function deletePackages(names) {
+  return changeLibrary(({ stage, move, save }) => {
+    const packages = localPackages()
+    const missing = names.filter(name => !packages.has(name))
+    if (missing.length) {
+      throw Error(`Unknown local package: ${missing.join(', ')}. Check the exact names with bindrune list.`)
     }
-  }
 
-  for (const path of paths) {
-    if (!lstatSync(path, { throwIfNoEntry: false })) continue
-    let current = 0
-    let updated = 0
-    let baseline = 0
-    const history = snapshots(path)
-    let repaired = 0
-    let adopted = 0
-    let skipped = 0
-    for (const entry of readdirSync(path, { withFileTypes: true })) {
-      const name = entry.name
-      const link = join(path, name)
-      const matches = sources.get(name) ?? []
-      if (entry.isSymbolicLink()) {
-        const target = linkTarget(link)
-        if (!libraryTarget(base, target, name)) continue
-        const source = matches.find(source => relative(source, target) === '')
-        if (source) {
-          const hash = digest(source)
-          const previous = history.record(source, hash)
-          if (previous === undefined) baseline++
-          else if (previous === hash) current++
-          else {
-            updated++
-            console.log(`Updated: ${relative(process.cwd(), link)}`)
-          }
-          continue
-        }
-      } else if (!entry.isDirectory() || !matches.length ||
-                 !lstatSync(join(link, 'SKILL.md'), { throwIfNoEntry: false })?.isFile()) {
-        continue
-      }
+    const registry = sources()
+    const removed = join(stage, 'removed')
+    mkdirSync(removed)
+    if (names.some(name => Object.hasOwn(registry, name))) {
+      for (const name of names) delete registry[name]
+      save(registry)
+    }
+    for (const name of names) move(join(library, name), join(removed, name))
+    return names.map(name => [name, packages.get(name).length])
+  })
+}
 
-      if (matches.length !== 1) {
-        console.warn(`Skipping ${link}: ${matches.length ? 'ambiguous' : 'missing'} library skill`)
-        skipped++
-      } else if (entry.isSymbolicLink()) {
-        history.record(matches[0], digest(matches[0]))
-        repairLink(link, matches[0])
-        repaired++
-      } else if (adopt) {
-        history.record(matches[0], digest(matches[0]))
-        adoptCopy(link, matches[0])
-        adopted++
-      } else {
-        const comparison = digest(link) === digest(matches[0]) ? 'matches library' : 'differs from library'
-        console.warn(`Skipping local directory ${link} (${comparison}). Use --adopt-copies to back it up and link it.`)
-        skipped++
+export function install(source, files, pkg) {
+  const { skills } = source
+  changeLibrary(({ stage, move, save }) => {
+    const next = join(stage, 'next')
+    const backup = join(stage, 'previous')
+    // Another install may have finished during the download. Check again under the lock.
+    const { registry, previous, dest, existing, installed, local } = packageState(pkg)
+    const additions = [...files.keys()].filter(name => !installedUrl(installed, source, name))
+    if (!additions.length) return
+
+    mkdirSync(next)
+    const urls = new Map([...installed].map(([name, entry]) => [name, entry.url]))
+    // Backfill package records created before SKILLS.json stored per-skill URLs.
+    if (previous?.repo && githubSource(previous.url || previous.repo).key === source.key) {
+      for (const name of local) if (skills.has(name)) urls.set(name, skills.get(name).url)
+    }
+    for (const name of additions) {
+      cpSync(files.get(name), join(next, name), { recursive: true, verbatimSymlinks: true })
+      urls.set(name, skills.get(name).url)
+    }
+    save({ ...registry, [pkg]: [...urls.keys()].sort().map(name => urls.get(name)) })
+
+    mkdirSync(library, { recursive: true })
+    if (!existing) {
+      move(next, dest)
+    } else {
+      mkdirSync(backup)
+      for (const name of additions) {
+        const target = join(dest, name)
+        if (stat(target)) move(target, join(backup, name))
+        move(join(next, name), target)
       }
     }
-    history.save()
-    console.log(`${relative(process.cwd(), path)}: ${current} current, ${updated} updated, ${baseline} baselined, ${repaired} repaired, ${adopted} adopted, ${skipped} skipped`)
+  })
+}
+
+export function trackedSkills() {
+  const registry = sources()
+  const items = []
+  for (const [pkg, names] of localPackages()) {
+    if (!Object.hasOwn(registry, pkg) || !registry[pkg] || registry[pkg].repo) continue
+    const records = recordedSkills(registry[pkg])
+    for (const name of names) {
+      if (records.has(name)) items.push({ ...records.get(name), pkg, path: join(library, pkg, name) })
+    }
   }
+  return items
+}
+
+// Commit one repository at a time. A failed download or verification leaves all
+// its local packages intact, including any edits made while the fetch was running.
+export function applyUpdates(changes, files) {
+  return changeLibrary(({ stage, save, move }) => {
+    const registry = sources()
+    const old = join(stage, 'old')
+    const next = join(stage, 'next')
+    if (files.size) mkdirSync(old, { mode: 0o700 })
+    let movedSource = false
+    for (const { pkg, name, upstream, replace } of changes) {
+      if (!replace) continue
+      const prepared = join(next, pkg, name)
+      mkdirSync(join(next, pkg), { recursive: true })
+      mkdirSync(join(old, pkg), { recursive: true })
+      cpSync(files.get(name), prepared, { recursive: true, verbatimSymlinks: true })
+      if (gitTreeHash(prepared, upstream.tree) !== upstream.tree) {
+        throw Error(`Downloaded content does not match the Git tree for ${pkg}/${name}.`)
+      }
+    }
+    for (const { pkg, name, path, url, before, upstream, replace } of changes) {
+      const entry = registry[pkg]
+      const index = Array.isArray(entry) ? entry.indexOf(url) : -1
+      if (index < 0 || !stat(library)?.isDirectory() ||
+          !stat(join(library, pkg))?.isDirectory() || !stat(path)?.isDirectory() ||
+          gitTreeHash(path, upstream.tree) !== before) {
+        throw Error(`Local skill or source changed during update: ${pkg}/${name}. Run bindrune update again.`)
+      }
+      if (replace) {
+        move(path, join(old, pkg, name))
+        move(join(next, pkg, name), path)
+      }
+      if (url !== upstream.url) {
+        entry[index] = upstream.url
+        movedSource = true
+      }
+    }
+    if (movedSource) save(registry)
+    if (!files.size) return
+    const backup = join(root, '.bindrune-backup-' + randomUUID())
+    move(old, backup)
+    return backup
+  })
 }

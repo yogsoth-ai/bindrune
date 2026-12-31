@@ -1,84 +1,166 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { resolve } from 'node:path'
-import { catalog, change, detectTargets, disableAll, status, sync, targets } from '../src/library.js'
+import { download, withRepository } from '../src/github.js'
+import { githubSource } from '../src/source.js'
+import { deletePackages, install, installedSources, installedUrl, localPackages } from '../src/library.js'
+import { projectCommands, runProjectCommand, targets } from '../src/project.js'
+import { update } from '../src/update.js'
 
-const usage = `Bindrune — project skill packages
+const usage = `Usage
+  bindrune install org/pkg [--to package] [--skills name ...]
+  bindrune install https://github.com/org/pkg/tree/branch/folder [--to package] [--skills name ...]
+  bindrune update          Check complete skill directories and download changes from GitHub
+  bindrune delete pkg [pkg ...]    Delete entire local packages by their names from bindrune list
+  bindrune list org/pkg    List skills on GitHub, also accepts a repository or folder URL
+  bindrune list pkg        List installed skills in one local package
+  bindrune list            Count local packages and their skills
 
-  bindrune list
-  bindrune status
-  bindrune sync [--adopt-copies] [--agents <agent...>]
-  bindrune enable <package...> [--agents <agent...>]
-  bindrune disable <package...> [--agents <agent...>]
-  bindrune disable --all [--agents <agent...>]
+Current project
+  bindrune agents
+  bindrune enable pkg [pkg ...] [--agents agent ...]
+  bindrune disable pkg [pkg ...] [--agents agent ...]
+  bindrune disable --all [--agents agent ...]
+  bindrune status [--agents agent ...]
+  bindrune sync [--adopt-copies] [--agents agent ...]
 
-Sync reports changed files by skill and repairs relocated links. The first sync
-records a baseline for older links. --adopt-copies backs up matching local
-skills and replaces them with links to the library.
-Use disable --all to remove all links to this library in the selected agents.
-Omit --agents to use existing agent directories in the current project.
-Agents: ${targets.join(', ')}. Use agents for the shared .agents directory.
-Run inside the target project. BINDRUNE_SKILLS overrides the skill library.`
+Omit --agents to detect existing agent directories in the current directory.
+Supported agents include ${targets.join(', ')}.
+Enable links skills into the project. Disable removes matching links only.
+Sync checks local changes. --adopt-copies backs up matching copies and links them.
 
-function main([command, ...args]) {
-  if (!command || command === '--help' || command === '-h') return console.log(usage)
-  if (command === '--version' || command === '-v') {
-    const manifest = new URL('../package.json', import.meta.url)
-    return console.log(JSON.parse(readFileSync(manifest, 'utf8')).version)
+By default, install copies all skills into skills/pkg/ next to the CLI.
+--to sets one local package name without spaces. --skills accepts one or more names.
+Install from different repositories with the same --to to combine their skills.
+Already installed skills are skipped, preserving local edits.
+
+  bindrune install anthropics/skills --to anthropics-skills --skills pdf docx xlsx
+  bindrune install https://github.com/cursor/plugins/tree/main/pstack
+  bindrune enable anthropics-skills --agents codex claude`
+
+function validPackageName(name) {
+  return Boolean(name) && /^[\p{L}\p{N}_][\p{L}\p{N}_.-]*$/u.test(name)
+}
+
+function installOptions(args) {
+  const skills = []
+  let name
+  let list = false
+  let all = false
+  while (args.length) {
+    const flag = args.shift()
+    if (flag === '--name') throw Error('The --name option was renamed to --to.')
+    if (flag === '--to') {
+      if (name !== undefined) throw Error('Specify --to only once.')
+      name = args.shift()?.replace(/\/$/, '')
+      if (!validPackageName(name)) {
+        throw Error('--to requires one local package name without spaces, e.g. --to anthropics-skills')
+      }
+    } else if (['--skills', '--skill', '-s'].includes(flag)) {
+      if (!args[0] || args[0].startsWith('-')) throw Error('--skills requires at least one skill name.')
+      while (args.length && !args[0].startsWith('-')) skills.push(args.shift())
+    } else if (flag === '--list' || flag === '-l') {
+      list = true
+    } else if (flag === '--all') {
+      all = true
+    } else if (['--yes', '-y', '--copy'].includes(flag)) {
+      // Like skills add with --copy -y, bindrune always copies without prompting.
+      continue
+    } else {
+      throw Error(`Unexpected argument "${flag}".\n${usage}`)
+    }
   }
+  if (all && skills.length) throw Error('Choose either --all or --skills.')
+  return { name, list, skills: skills.includes('*') ? [] : [...new Set(skills)] }
+}
 
-  const root = process.env.BINDRUNE_SKILLS
-    ? resolve(process.env.BINDRUNE_SKILLS)
-    : fileURLToPath(new URL('../skills', import.meta.url))
-  if (command === 'list' || command === 'status') {
-    if (args.length) throw Error(`${command} takes no arguments`)
-    const library = catalog(root)
-    if (command === 'status') return status(library)
-    if (!library.size) return console.log(`No packages found in ${root}`)
-    console.log('PACKAGE  SKILLS')
-    for (const [name, skills] of library) console.log(name, skills.length)
+function showSkills(label, names) {
+  console.log(label, '—', names.length, names.length === 1 ? 'skill' : 'skills')
+  for (const name of names) console.log(name)
+}
+
+function listRemote(source) {
+  return withRepository(source, ({ skills }) => showSkills(source.label, [...skills.keys()].sort()))
+}
+
+function showExisting(pkg, names, installed, source) {
+  console.log(`Installing to skills/${pkg}/ — ${names.length} ${names.length === 1 ? 'skill' : 'skills'}:`)
+  const pending = []
+  for (const name of names) {
+    const url = installedUrl(installed, source, name)
+    if (url) {
+      console.log(`- ${name} from ${url} — already installed.`)
+    } else {
+      pending.push(name)
+    }
+  }
+  return pending
+}
+
+async function installFromGitHub(source, pkg, selection) {
+  if (!validPackageName(pkg)) throw Error('Use --to to choose a local package name without spaces.')
+  const installed = installedSources(pkg)
+  const checkRemote = !selection.length || selection.some(name => !installed.has(name))
+  if (checkRemote) console.error(`Checking ${source.label} on GitHub...`)
+  const pending = selection.length ? showExisting(pkg, selection, installed, source) : null
+  if (checkRemote) {
+    await withRepository(source, async remote => {
+      const names = pending ?? showExisting(pkg, [...remote.skills.keys()], installed, source)
+      if (!names.length) return
+      const files = await download(remote, names, (skill, url) => {
+        console.log(`- ${skill} from ${url} — download complete.`)
+      })
+      install(remote, files, pkg)
+    })
+  }
+  console.log('Download and installation complete.')
+}
+
+function main(argv) {
+  const [command, target, ...args] = argv
+  if (!command || argv.includes('--help') || argv.includes('-h')) {
+    return console.log(usage)
+  }
+  if (command === '--version' || command === '-v') {
+    return console.log(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version)
+  }
+  if (projectCommands.includes(command)) return runProjectCommand(command, argv.slice(1))
+  if (command === 'add') throw Error('This command was renamed. Use bindrune install instead.')
+  if (command === 'update') {
+    if (argv.length !== 1) throw Error('Usage: bindrune update')
+    return update()
+  }
+  if (command === 'install') {
+    if (!target) throw Error(usage)
+    const { name, list, skills } = installOptions(args)
+    const source = githubSource(target)
+    if (list) return listRemote(source)
+    return installFromGitHub(source, name ?? source.defaultName, skills)
+  }
+  if (command === 'delete') {
+    const names = [...new Set([target, ...args])]
+    if (!names.every(validPackageName)) {
+      throw Error('Usage: bindrune delete pkg [pkg ...]. Use whole package names from bindrune list.')
+    }
+    for (const [pkg, count] of deletePackages(names)) {
+      console.log(`Deleted skills/${pkg}/ — ${count} ${count === 1 ? 'skill' : 'skills'}.`)
+    }
     return
   }
-
-  if (!['enable', 'disable', 'sync'].includes(command)) throw Error(`Unknown command: ${command}`)
-  const split = args.indexOf('--agents')
-  const agents = split === -1 ? detectTargets() : [...new Set(args.slice(split + 1))]
-  for (const agent of agents) {
-    if (!targets.includes(agent)) throw Error(`Unknown agent: ${agent}`)
+  if (command !== 'list' || args.length) throw Error(usage)
+  if (target?.includes('/')) {
+    return listRemote(githubSource(target))
   }
-  const selection = split === -1 ? args : args.slice(0, split)
-  if (command === 'sync') {
-    const adopt = selection.length === 1 && selection[0] === '--adopt-copies'
-    if ((selection.length && !adopt) || (split !== -1 && !agents.length)) {
-      throw Error('Usage: bindrune sync [--adopt-copies] [--agents <agent...>]')
-    }
-    if (!agents.length) return console.log('No agent directories found. Nothing to sync.')
-    return sync(root, agents, adopt)
+  const packages = localPackages()
+  if (target) {
+    if (!packages.has(target)) throw Error(`Unknown local package: ${target}`)
+    return showSkills(target, packages.get(target))
   }
-  const all = selection.includes('--all')
-  if (all && (command !== 'disable' || selection.length !== 1)) {
-    throw Error('Usage: bindrune disable --all [--agents <agent...>]')
-  }
-  if (!selection.length || split === args.length - 1) {
-    const what = command === 'disable' ? '(<package...> | --all)' : '<package...>'
-    throw Error(`Usage: bindrune ${command} ${what} [--agents <agent...>]`)
-  }
-  const packages = [...new Set(selection)]
-  if (!agents.length) {
-    if (all) return console.log('No agent directories found. Nothing to disable.')
-    throw Error('No agent directories found here. Specify --agents to create one.')
-  }
-  if (all) return disableAll(root, agents)
-  const library = catalog(root)
-  for (const name of packages) {
-    if (!library.has(name)) throw Error(`Unknown package: ${name} (library: ${root})`)
-  }
-  change(command, agents, packages.flatMap(name => library.get(name)))
+  console.log(packages.size, packages.size === 1 ? 'package' : 'packages')
+  for (const [name, skills] of packages) console.log(name, skills.length)
 }
 
 try {
-  main(process.argv.slice(2))
+  await main(process.argv.slice(2))
 } catch (error) {
   console.error('bindrune:', error.message)
   process.exitCode = 1

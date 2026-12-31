@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Bindrune contributors. See LICENSE.
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
