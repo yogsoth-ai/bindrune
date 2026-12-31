@@ -1,12 +1,31 @@
 {
-  "name": "bindrune",
-  "version": "0.1.0",
-  "private": true,
+  "name": "@yogsoth-ai/bindrune",
+  "version": "2.0.0",
+  "description": "Install skills from GitHub, combine them into local packages and enable them per project and coding agent.",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "bin": {
     "bindrune": "bin/bindrune.js"
   },
+  "files": [
+    "bin",
+    "src"
+  ],
   "engines": {
     "node": ">=20"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yogsoth-ai/bindrune.git"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "keywords": [
+    "agent-skills",
+    "cli",
+    "claude-code",
+    "codex",
+    "gemini-cli"
+  ]
 }

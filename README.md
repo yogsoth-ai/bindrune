@@ -2,9 +2,24 @@
 
 Bindrune manages a shared library of skills for coding agents. Install skills from GitHub once, group them into local packages, and choose which packages each project and agent can use.
 
-## Quick start
+## Installation
 
 Use Node.js 20 or newer, npm, and Git with sparse checkout support.
+
+### GitHub Packages
+
+Use a writable npm prefix. Sign in to [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry) with read access to the package, then install the CLI.
+
+```sh
+npm install --global @yogsoth-ai/bindrune --registry=https://npm.pkg.github.com
+bindrune --version
+```
+
+You can also download the npm tarball from [GitHub Releases](https://github.com/yogsoth-ai/bindrune/releases) and install it with `npm install --global ./yogsoth-ai-bindrune-2.0.0.tgz`.
+
+**Back up your library before upgrading or uninstalling the npm package.** Bindrune stores `skills/` and `SKILLS.json` alongside the installed CLI. For a global npm installation, the package directory is `@yogsoth-ai/bindrune` under the path printed by `npm root --global`. npm can replace that directory during an upgrade.
+
+### From a checkout
 
 ```sh
 git clone https://github.com/yogsoth-ai/bindrune.git
@@ -15,7 +30,9 @@ bindrune --help
 
 Keep the checkout in place. The linked command runs from this directory. You can also run `node bin/bindrune.js --help` directly from the checkout.
 
-Install skills from any working directory. Bindrune stores them in `skills/<package>/<skill>/` inside the checkout and records their GitHub URLs in `SKILLS.json`.
+## Quick start
+
+Install skills from any working directory. Bindrune stores them in `skills/<package>/<skill>/` inside the Bindrune installation directory and records their GitHub URLs in `SKILLS.json`. Both are local to your installation and excluded from Git and the npm package.
 
 ```sh
 bindrune list anthropics/skills
@@ -162,7 +179,7 @@ Run `bindrune update` from any directory. Bindrune groups installed skills by re
 
 Bindrune compares the local Git tree hash for each skill with the upstream tree hash. The comparison covers paths, file contents, executable permissions, and symlink targets. Timestamps and unrelated repository commits do not trigger downloads. If a skill moves upstream without changing content, Bindrune updates its URL and leaves the local files in place.
 
-**Local edits also count as differences.** Bindrune verifies the download, backs up the old directory, and replaces the entire skill with the upstream version. The printed backup path is under `.bindrune-backup-*` in the checkout, organized by package and skill. Project links immediately point to the new files. Run `bindrune sync` in a project to see what changed.
+**Local edits also count as differences.** Bindrune verifies the download, backs up the old directory, and replaces the entire skill with the upstream version. The printed backup path is under `.bindrune-backup-*` in the Bindrune installation directory, organized by package and skill. Project links immediately point to the new files. Run `bindrune sync` in a project to see what changed.
 
 If an upstream skill disappears, Bindrune warns you and keeps the local copy. If a download or verification fails, or if a local file changes during the download, Bindrune rolls back that source's replacements, continues with the other sources, and exits with a nonzero status.
 
@@ -181,7 +198,7 @@ Run `bindrune disable <package>` in each project before deleting a package. Dele
 
 ## Source records
 
-The checkout's `SKILLS.json` maps each local package name to an array of GitHub skill directory URLs. The `toolkit` example above produces this entry.
+The local `SKILLS.json` maps each local package name to an array of GitHub skill directory URLs. The `toolkit` example above produces this entry.
 
 ```json
 {
