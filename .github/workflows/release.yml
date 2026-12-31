@@ -1,0 +1,70 @@
+name: Publish Bindrune
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          registry-url: https://npm.pkg.github.com
+          scope: '@yogsoth-ai'
+          package-manager-cache: false
+
+      - name: Verify the tag and test the packaged CLI
+        run: |
+          set -euo pipefail
+          test "$(node -p 'require("./package.json").name')" = "@yogsoth-ai/bindrune"
+          test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+          test -z "$(git ls-files -- skills/ SKILLS.json)"
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          node <<'NODE'
+          const [pkg] = require(process.env.RUNNER_TEMP + '/pack.json')
+          for (const { path } of pkg.files) {
+            if (!/^(LICENSE|README\.md|package\.json|bin\/bindrune\.js|src\/[a-z-]+\.js)$/.test(path)) {
+              throw new Error('Unexpected package file ' + path)
+            }
+          }
+          NODE
+          tarball="$RUNNER_TEMP/$(node -p 'require(process.env.RUNNER_TEMP + "/pack.json")[0].filename')"
+          npm install --offline --global --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/cli" "$tarball"
+          test "v$("$RUNNER_TEMP/cli/bin/bindrune" --version)" = "$GITHUB_REF_NAME"
+          "$RUNNER_TEMP/cli/bin/bindrune" list
+          echo "TARBALL=$tarball" >> "$GITHUB_ENV"
+
+      - name: Publish the tarball to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          pkg="@yogsoth-ai/bindrune@${GITHUB_REF_NAME#v}"
+          registry="https://npm.pkg.github.com"
+          # A retry can resume after publishing if the release step failed.
+          if published=$(npm view "$pkg" dist.integrity --registry="$registry" 2>/dev/null); then
+            test "$published" = "$(node -p 'require(process.env.RUNNER_TEMP + "/pack.json")[0].integrity')"
+          else
+            npm publish "$TARBALL" --ignore-scripts --registry="$registry"
+          fi
+
+      - name: Attach the same tarball to the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" "$TARBALL" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Bindrune $GITHUB_REF_NAME" --notes-from-tag
