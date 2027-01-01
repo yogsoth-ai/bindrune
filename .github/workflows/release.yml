@@ -4,11 +4,18 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Verify an existing release tag without publishing
+        required: true
+        type: string
 
-concurrency: release-${{ github.ref }}
+concurrency: release-${{ inputs.tag || github.ref_name }}
 
 jobs:
   publish:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -66,5 +73,38 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" "$TARBALL" --repo "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" "$TARBALL" \
             --verify-tag --title "Bindrune $GITHUB_REF_NAME" --notes-from-tag
+
+  verify:
+    needs: publish
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          registry-url: https://npm.pkg.github.com
+          scope: '@yogsoth-ai'
+          package-manager-cache: false
+
+      - name: Compare GitHub Packages with the release asset
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          version="${TAG#v}"
+          file="yogsoth-ai-bindrune-$version.tgz"
+          mkdir registry release
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir release
+          npm pack "@yogsoth-ai/bindrune@$version" --ignore-scripts --registry=https://npm.pkg.github.com --pack-destination registry
+          cmp "registry/$file" "release/$file"
+          sha256sum "registry/$file" "release/$file"
+          gh api orgs/yogsoth-ai/packages/npm/bindrune --jq '{name,visibility,html_url,version_count}'
